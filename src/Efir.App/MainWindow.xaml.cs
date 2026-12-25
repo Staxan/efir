@@ -56,6 +56,8 @@ public partial class MainWindow : Window
     private ICinemaAdapter _adapter = CinemaRegistry.All[0];
     private MediaKind _favFilter = MediaKind.Channel;
     private bool _webReady;
+    private string _lastUrl = "";
+    private string _lastTitle = "";
 
     public MainWindow()
     {
@@ -92,8 +94,14 @@ public partial class MainWindow : Window
             Web.CoreWebView2.Settings.IsStatusBarEnabled = false;
             Web.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
             Web.CoreWebView2.Settings.AreDevToolsEnabled = true;
+            Web.CoreWebView2.Settings.IsWebMessageEnabled = true;
             Web.CoreWebView2.NavigationStarting += OnNavigationStarting;
             Web.CoreWebView2.NewWindowRequested += OnNewWindowRequested;
+            Web.CoreWebView2.DocumentTitleChanged += (_, _) =>
+            {
+                _lastTitle = Web.CoreWebView2.DocumentTitle;
+                Title = $"Efir 1.0.2 — {_adapter.Info.Title} — {_lastTitle}";
+            };
 
             Web.CoreWebView2.Navigate(_adapter.LoginUrl);
             RefreshFavorites();
@@ -106,30 +114,52 @@ public partial class MainWindow : Window
 
     private void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
     {
-        if (_webReady && SafeLoginPolicy.OpenExternally(_adapter, e.Uri))
-        {
-            // Чужие домены не грузим внутри клиента — открываем в системном браузере.
-            e.Cancel = true;
-            MouseInputRouter.OpenExternal(e.Uri);
-        }
+        // Никаких внешних открытий и отмен: клиент должен показывать сайт целиком.
+        // Если адрес не в домене кинотеатра — это не ошибка (SSO, CDN, платёжка),
+        // поэтому просто пропускаем навигацию, а не выкидываем в браузер.
+        _lastUrl = e.Uri;
+        _lastTitle = string.IsNullOrEmpty(e.Uri) ? "" : _lastTitle;
     }
 
     private void OnNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
     {
-        // Никаких всплывающих окон кинотеатра: ссылки уходят в ту же вкладку.
+        // Всплывающие окна кинотеатра не открываем: адрес грузим в том же WebView2,
+        // чтобы логин/сессия оставались в одном профиле.
         e.Handled = true;
-        if (_webReady && SafeLoginPolicy.IsAllowedNavigation(_adapter, e.Uri))
+        if (!string.IsNullOrEmpty(e.Uri))
         {
             Web.CoreWebView2.Navigate(e.Uri);
         }
-        else
+    }
+
+    private void OnWebNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
+    {
+        ShowStatus(string.Empty);
+        if (_webReady)
         {
-            MouseInputRouter.OpenExternal(e.Uri);
+            _lastUrl = Web.CoreWebView2.Source;
+            _lastTitle = Web.CoreWebView2.DocumentTitle;
+            Title = $"Efir 1.0.2 — {_adapter.Info.Title} — {_lastTitle}";
+            Log($"nav ok={e.IsSuccess} url={_lastUrl}");
         }
     }
 
-    private void OnWebNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e) =>
-        ShowStatus(string.Empty);
+    /// <summary>Простой лог в %AppData%\Efir\efir.log для диагностики на Windows.</summary>
+    private static void Log(string line)
+    {
+        try
+        {
+            var dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Efir");
+            Directory.CreateDirectory(dir);
+            File.AppendAllText(Path.Combine(dir, "efir.log"),
+                $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {line}{Environment.NewLine}");
+        }
+        catch
+        {
+            // Лог не критичен для работы.
+        }
+    }
 
     private void ShowStatus(string text)
     {
@@ -144,7 +174,10 @@ public partial class MainWindow : Window
         if (sender is not Button { DataContext: CinemaInfo info }) return;
         _adapter = CinemaRegistry.ById(info.Id);
         NavigateTo(_adapter.LoginUrl);
+        RefreshFavorites();
     }
+
+    private void OnLoginClick(object sender, RoutedEventArgs e) => NavigateTo(_adapter.LoginUrl);
 
     private void OnChannelsClick(object sender, RoutedEventArgs e) => NavigateTo(_adapter.ChannelsUrl);
 
@@ -241,13 +274,16 @@ public partial class MainWindow : Window
         {
             CinemaId = _adapter.Info.Id,
             Kind = isChannel ? MediaKind.Channel : MediaKind.Movie,
-            Title = Web.CoreWebView2.DocumentTitle,
+            Title = string.IsNullOrWhiteSpace(Web.CoreWebView2.DocumentTitle)
+                ? url
+                : Web.CoreWebView2.DocumentTitle,
             Url = url,
             AddedAt = DateTimeOffset.Now,
             LastSeenAt = DateTimeOffset.Now
         };
         _library.Upsert(item);
         RefreshFavorites();
+        Log($"favorite added: {item.Kind} {item.Title}");
     }
 
     // --- Мышь: настраиваемые жесты ---

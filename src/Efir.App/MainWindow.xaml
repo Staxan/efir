@@ -44,6 +44,10 @@
 
                 <Separator Margin="0,12" Background="{StaticResource Border}"/>
 
+                <Button Content="Вход" Click="OnLoginClick"
+                        Margin="0,0,0,8" Padding="8,8" FontSize="13"
+                        Background="Transparent" Foreground="{StaticResource Text}"
+                        BorderBrush="{StaticResource Border}" BorderThickness="1"/>
                 <Button Content="Каналы" Click="OnChannelsClick"
                         Margin="0,0,0,8" Padding="10,8" FontSize="14"
                         HorizontalContentAlignment="Left"
