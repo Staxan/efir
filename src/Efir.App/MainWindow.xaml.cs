@@ -116,7 +116,7 @@ public partial class MainWindow : Window
             Web.CoreWebView2.DocumentTitleChanged += (_, _) =>
             {
                 _lastTitle = Web.CoreWebView2.DocumentTitle;
-                Title = $"Efir 1.1.0 — {_adapter.Info.Title} — {_lastTitle}";
+                Title = $"Efir 1.1.1 — {_adapter.Info.Title} — {_lastTitle}";
             };
 
             Web.CoreWebView2.Navigate(_adapter.LoginUrl);
@@ -157,7 +157,7 @@ public partial class MainWindow : Window
         {
             _lastUrl = Web.CoreWebView2.Source;
             _lastTitle = Web.CoreWebView2.DocumentTitle;
-            Title = $"Efir 1.1.0 — {_adapter.Info.Title} — {_lastTitle}";
+            Title = $"Efir 1.1.1 — {_adapter.Info.Title} — {_lastTitle}";
             Log($"nav ok={e.IsSuccess} url={_lastUrl}");
         }
     }
@@ -393,6 +393,28 @@ public partial class MainWindow : Window
         OnGestureDetected(gesture);
     }
 
+    /// <summary>Правый клик по своим панелям тоже открывает шторку.</summary>
+    private void OnPreviewMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton == MouseButton.Right && !IsInsideDrawer(e.OriginalSource))
+        {
+            ToggleDrawer();
+        }
+    }
+
+    /// <summary>Показать/скрыть шторку и перечитать данные.</summary>
+    private void ToggleDrawer()
+    {
+        var opening = DrawerControl.Visibility != Visibility.Visible;
+        DrawerControl.Visibility = opening ? Visibility.Visible : Visibility.Collapsed;
+        Log($"drawer {(opening ? "open" : "close")}");
+
+        if (opening)
+        {
+            DrawerControl.Bind(_library, _adapter.Info.Id);
+        }
+    }
+
     private void OnPreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
         // Колесо НАД ШТОРКОЙ — это прокрутка её списков, а не громкость.
@@ -436,11 +458,16 @@ public partial class MainWindow : Window
     send('LeftDouble');
   }, { capture: true, passive: true });
 
-  // Правый клик: шторка. Их контекстное меню гасим.
-  document.addEventListener('contextmenu', function (e) {
-    e.preventDefault();
-    send('Right');
+  // Правый клик: шторка. Слушаем mouseup: надёжнее contextmenu, который
+  // сайт Kion может гасить своим обработчиком раньше нас.
+  document.addEventListener('mouseup', function (e) {
+    if (e.button === 2) {
+      e.preventDefault();
+      send('Right');
+    }
   }, { capture: true });
+
+  document.addEventListener('contextmenu', function (e) { e.preventDefault(); }, { capture: true });
 })();";
 
     private void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
@@ -533,13 +560,7 @@ public partial class MainWindow : Window
                 if (action == ActionId.OpenCinemaMenu)
                 {
                     // Правый клик: показать/скрыть шторку.
-                    DrawerControl.Visibility = DrawerControl.Visibility == Visibility.Visible
-                        ? Visibility.Collapsed
-                        : Visibility.Visible;
-                    if (DrawerControl.Visibility == Visibility.Visible)
-                    {
-                        DrawerControl.Bind(_library, _adapter.Info.Id);
-                    }
+                    ToggleDrawer();
                     break;
                 }
                 switch (action)
