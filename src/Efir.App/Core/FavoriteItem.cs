@@ -28,4 +28,10 @@ public sealed class FavoriteItem
     public double DurationSeconds { get; set; }
     public DateTimeOffset AddedAt { get; set; } = DateTimeOffset.Now;
     public DateTimeOffset LastSeenAt { get; set; } = DateTimeOffset.Now;
+    /// <summary>Группа каналов, null — общий список избранного.</summary>
+    public long? GroupId { get; set; }
+    /// <summary>Закреплённый элемент — показывается первым.</summary>
+    public bool Pinned { get; set; }
+    /// <summary>Порядок отображения (перетаскивание мышью).</summary>
+    public int SortOrder { get; set; }
 }

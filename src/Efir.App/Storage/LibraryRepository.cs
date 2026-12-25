@@ -38,11 +38,51 @@ public sealed class LibraryRepository : IDisposable
                 duration_seconds REAL NOT NULL DEFAULT 0,
                 added_at TEXT NOT NULL,
                 last_seen_at TEXT NOT NULL,
+                group_id INTEGER NULL,
+                pinned INTEGER NOT NULL DEFAULT 0,
+                sort_order INTEGER NOT NULL DEFAULT 0,
                 UNIQUE(cinema_id, url)
             );
             CREATE INDEX IF NOT EXISTS ix_favorites_kind ON favorites(kind);
+
+            CREATE TABLE IF NOT EXISTS channel_groups (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                cinema_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                UNIQUE(cinema_id, name)
+            );
             """;
         command.ExecuteNonQuery();
+        EnsureColumns();
+    }
+
+    /// <summary>Добавляет колонки группы/закрепления в уже существующую базу (миграция).</summary>
+    private void EnsureColumns()
+    {
+        var existing = new HashSet<string>();
+        using (var info = _connection.CreateCommand())
+        {
+            info.CommandText = "PRAGMA table_info(favorites);";
+            using var reader = info.ExecuteReader();
+            while (reader.Read())
+            {
+                existing.Add(reader.GetString(1));
+            }
+        }
+
+        foreach (var (name, definition) in new[]
+                 {
+                     ("group_id", "INTEGER NULL"),
+                     ("pinned", "INTEGER NOT NULL DEFAULT 0"),
+                     ("sort_order", "INTEGER NOT NULL DEFAULT 0")
+                 })
+        {
+            if (existing.Contains(name)) continue;
+            using var alter = _connection.CreateCommand();
+            alter.CommandText = $"ALTER TABLE favorites ADD COLUMN {name} {definition};";
+            alter.ExecuteNonQuery();
+        }
     }
 
     /// <summary>Добавить или обновить элемент избранного (ключ — кинотеатр + url).</summary>
@@ -50,14 +90,15 @@ public sealed class LibraryRepository : IDisposable
     {
         using var command = _connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO favorites (cinema_id, kind, title, url, poster_url, position_seconds, duration_seconds, added_at, last_seen_at)
-            VALUES ($cinema, $kind, $title, $url, $poster, $pos, $dur, $added, $seen)
+            INSERT INTO favorites (cinema_id, kind, title, url, poster_url, position_seconds, duration_seconds, added_at, last_seen_at, group_id, pinned, sort_order)
+            VALUES ($cinema, $kind, $title, $url, $poster, $pos, $dur, $added, $seen, $group, $pinned, $sort)
             ON CONFLICT(cinema_id, url) DO UPDATE SET
                 kind = excluded.kind,
                 title = excluded.title,
                 poster_url = excluded.poster_url,
                 duration_seconds = excluded.duration_seconds,
-                last_seen_at = excluded.last_seen_at;
+                last_seen_at = excluded.last_seen_at,
+                group_id = excluded.group_id;
             SELECT id FROM favorites WHERE cinema_id = $cinema AND url = $url;
             """;
         command.Parameters.AddWithValue("$cinema", item.CinemaId);
@@ -69,6 +110,9 @@ public sealed class LibraryRepository : IDisposable
         command.Parameters.AddWithValue("$dur", item.DurationSeconds);
         command.Parameters.AddWithValue("$added", item.AddedAt.ToString("O"));
         command.Parameters.AddWithValue("$seen", item.LastSeenAt.ToString("O"));
+        command.Parameters.AddWithValue("$group", (object?)item.GroupId ?? DBNull.Value);
+        command.Parameters.AddWithValue("$pinned", item.Pinned ? 1 : 0);
+        command.Parameters.AddWithValue("$sort", item.SortOrder);
 
         var id = Convert.ToInt64(command.ExecuteScalar());
         item.Id = id;
@@ -96,9 +140,9 @@ public sealed class LibraryRepository : IDisposable
     {
         using var command = _connection.CreateCommand();
         command.CommandText = """
-            SELECT id, cinema_id, kind, title, url, poster_url, position_seconds, duration_seconds, added_at, last_seen_at
+            SELECT id, cinema_id, kind, title, url, poster_url, position_seconds, duration_seconds, added_at, last_seen_at, group_id, pinned, sort_order
             FROM favorites
-            ORDER BY last_seen_at DESC, id DESC;
+            ORDER BY pinned DESC, sort_order ASC, last_seen_at DESC, id DESC;
             """;
         return ReadAll(command);
     }
@@ -108,10 +152,10 @@ public sealed class LibraryRepository : IDisposable
     {
         using var command = _connection.CreateCommand();
         command.CommandText = """
-            SELECT id, cinema_id, kind, title, url, poster_url, position_seconds, duration_seconds, added_at, last_seen_at
+            SELECT id, cinema_id, kind, title, url, poster_url, position_seconds, duration_seconds, added_at, last_seen_at, group_id, pinned, sort_order
             FROM favorites
             WHERE cinema_id = $cinema AND kind = $kind
-            ORDER BY last_seen_at DESC, id DESC;
+            ORDER BY pinned DESC, sort_order ASC, last_seen_at DESC, id DESC;
             """;
         command.Parameters.AddWithValue("$cinema", cinemaId);
         command.Parameters.AddWithValue("$kind", (int)kind);
@@ -126,6 +170,119 @@ public sealed class LibraryRepository : IDisposable
             .Where(i => i.DurationSeconds <= 0 || i.PositionSeconds / i.DurationSeconds < 0.95 || i.PositionSeconds < 60)
             .Where(i => i.DurationSeconds <= 0 || i.PositionSeconds / i.DurationSeconds >= minProgress)
             .ToList();
+    }
+
+    // --- Группы каналов ---
+
+    /// <summary>Список групп кинотеатра в порядке отображения.</summary>
+    public List<ChannelGroup> Groups(string cinemaId)
+    {
+        using var command = _connection.CreateCommand();
+        command.CommandText = """
+            SELECT id, cinema_id, name, sort_order
+            FROM channel_groups
+            WHERE cinema_id = $cinema
+            ORDER BY sort_order ASC, id ASC;
+            """;
+        command.Parameters.AddWithValue("$cinema", cinemaId);
+
+        var result = new List<ChannelGroup>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            result.Add(new ChannelGroup
+            {
+                Id = reader.GetInt64(0),
+                CinemaId = reader.GetString(1),
+                Name = reader.GetString(2),
+                SortOrder = reader.GetInt32(3)
+            });
+        }
+        return result;
+    }
+
+    /// <summary>Создать группу; если такая уже есть — вернуть её id.</summary>
+    public long UpsertGroup(string cinemaId, string name)
+    {
+        using var command = _connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO channel_groups (cinema_id, name, sort_order)
+            VALUES ($cinema, $name, (SELECT IFNULL(MAX(sort_order), -1) + 1 FROM channel_groups WHERE cinema_id = $cinema))
+            ON CONFLICT(cinema_id, name) DO NOTHING;
+            SELECT id FROM channel_groups WHERE cinema_id = $cinema AND name = $name;
+            """;
+        command.Parameters.AddWithValue("$cinema", cinemaId);
+        command.Parameters.AddWithValue("$name", name);
+        return Convert.ToInt64(command.ExecuteScalar());
+    }
+
+    public void RemoveGroup(long groupId)
+    {
+        using var command = _connection.CreateCommand();
+        command.CommandText = "UPDATE favorites SET group_id = NULL WHERE group_id = $id; DELETE FROM channel_groups WHERE id = $id;";
+        command.Parameters.AddWithValue("$id", groupId);
+        command.ExecuteNonQuery();
+    }
+
+    /// <summary>Каналы группы (или общий список, если groupId = null).</summary>
+    public List<FavoriteItem> ChannelsInGroup(string cinemaId, long? groupId)
+    {
+        using var command = _connection.CreateCommand();
+        command.CommandText = groupId is null
+            ? """
+              SELECT id, cinema_id, kind, title, url, poster_url, position_seconds, duration_seconds, added_at, last_seen_at, group_id, pinned, sort_order
+              FROM favorites
+              WHERE cinema_id = $cinema AND kind = 0 AND group_id IS NULL
+              ORDER BY pinned DESC, sort_order ASC, id ASC;
+              """
+            : """
+              SELECT id, cinema_id, kind, title, url, poster_url, position_seconds, duration_seconds, added_at, last_seen_at, group_id, pinned, sort_order
+              FROM favorites
+              WHERE cinema_id = $cinema AND kind = 0 AND group_id = $group
+              ORDER BY pinned DESC, sort_order ASC, id ASC;
+              """;
+        command.Parameters.AddWithValue("$cinema", cinemaId);
+        if (groupId is not null)
+        {
+            command.Parameters.AddWithValue("$group", groupId.Value);
+        }
+        return ReadAll(command);
+    }
+
+    /// <summary>Переложить канал в группу (null — общий список).</summary>
+    public void MoveToGroup(long itemId, long? groupId)
+    {
+        using var command = _connection.CreateCommand();
+        command.CommandText = "UPDATE favorites SET group_id = $group WHERE id = $id;";
+        command.Parameters.AddWithValue("$group", (object?)groupId ?? DBNull.Value);
+        command.Parameters.AddWithValue("$id", itemId);
+        command.ExecuteNonQuery();
+    }
+
+    /// <summary>Закрепить/открепить элемент.</summary>
+    public void SetPinned(long itemId, bool pinned)
+    {
+        using var command = _connection.CreateCommand();
+        command.CommandText = "UPDATE favorites SET pinned = $pinned WHERE id = $id;";
+        command.Parameters.AddWithValue("$pinned", pinned ? 1 : 0);
+        command.Parameters.AddWithValue("$id", itemId);
+        command.ExecuteNonQuery();
+    }
+
+    /// <summary>Записать новый порядок элементов (drag & drop).</summary>
+    public void Reorder(IEnumerable<long> orderedIds)
+    {
+        using var transaction = _connection.BeginTransaction();
+        var order = 0;
+        foreach (var id in orderedIds)
+        {
+            using var command = _connection.CreateCommand();
+            command.CommandText = "UPDATE favorites SET sort_order = $sort WHERE id = $id;";
+            command.Parameters.AddWithValue("$sort", order++);
+            command.Parameters.AddWithValue("$id", id);
+            command.ExecuteNonQuery();
+        }
+        transaction.Commit();
     }
 
     public void Remove(long id)
@@ -162,7 +319,10 @@ public sealed class LibraryRepository : IDisposable
                 PositionSeconds = reader.GetDouble(6),
                 DurationSeconds = reader.GetDouble(7),
                 AddedAt = DateTimeOffset.Parse(reader.GetString(8)),
-                LastSeenAt = DateTimeOffset.Parse(reader.GetString(9))
+                LastSeenAt = DateTimeOffset.Parse(reader.GetString(9)),
+                GroupId = reader.IsDBNull(10) ? null : reader.GetInt64(10),
+                Pinned = reader.GetInt32(11) != 0,
+                SortOrder = reader.GetInt32(12)
             });
         }
         return result;

@@ -1,0 +1,138 @@
+<UserControl x:Class="Efir.Controls.Drawer"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="{StaticResource Panel}"
+             Width="380">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- 1. Громкость -->
+        <Border Grid.Row="0" Padding="14,12" BorderBrush="{StaticResource Border}" BorderThickness="0,0,0,1">
+            <StackPanel>
+                <TextBlock Text="ЗВУК" FontSize="11" Foreground="{StaticResource TextDim}" Margin="0,0,0,6"/>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="MuteButton" Grid.Column="0" Content="M" Width="34" Height="28"
+                            Click="OnMuteClick" FontSize="13"
+                            Background="Transparent" Foreground="{StaticResource Text}"
+                            BorderBrush="{StaticResource Border}" BorderThickness="1"/>
+                    <Slider x:Name="VolumeSlider" Grid.Column="1" Margin="8,0"
+                            Minimum="0" Maximum="100" Value="100"
+                            VerticalAlignment="Center"
+                            ValueChanged="OnVolumeChanged"/>
+                    <TextBlock x:Name="VolumeLabel" Grid.Column="2" Text="100%"
+                               Width="46" TextAlignment="Right" VerticalAlignment="Center"
+                               FontSize="12" Foreground="{StaticResource TextDim}"/>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- 2. Недосмотренные фильмы и сериалы -->
+        <Border Grid.Row="1" Padding="14,12" BorderBrush="{StaticResource Border}" BorderThickness="0,0,0,1"
+                MaxHeight="150">
+            <StackPanel>
+                <TextBlock Text="НЕ ДОСМОТРЕНО" FontSize="11"
+                           Foreground="{StaticResource TextDim}" Margin="0,0,0,6"/>
+                <ListBox x:Name="ContinueList" Background="Transparent" BorderThickness="0"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                         MouseLeftButtonUp="OnContinueClick">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Orientation="Horizontal"/>
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Border Background="{StaticResource PanelHover}" CornerRadius="4"
+                                    Margin="0,0,6,0" Padding="8,6" Width="150">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding Title}" FontSize="12"
+                                               Foreground="{StaticResource Text}"
+                                               TextTrimming="CharacterEllipsis" MaxHeight="32"
+                                               TextWrapping="Wrap"/>
+                                    <TextBlock Text="{Binding ProgressLabel}" FontSize="10"
+                                               Foreground="{StaticResource TextDim}"/>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </StackPanel>
+        </Border>
+
+        <!-- 3. Группы каналов -->
+        <DockPanel Grid.Row="2" Margin="14,12">
+            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+                <TextBlock Text="КАНАЛЫ" FontSize="11" Foreground="{StaticResource TextDim}"
+                           VerticalAlignment="Center" Margin="0,0,10,0"/>
+                <Button x:Name="AddGroupButton" Content="+ группа" Padding="8,4" FontSize="12"
+                        Click="OnAddGroupClick"
+                        Background="Transparent" Foreground="{StaticResource Text}"
+                        BorderBrush="{StaticResource Border}" BorderThickness="1"/>
+            </StackPanel>
+
+            <!-- Плашки групп -->
+            <ListBox x:Name="GroupList" DockPanel.Dock="Top" Background="Transparent"
+                     BorderThickness="0" MaxHeight="42"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                     MouseLeftButtonUp="OnGroupClick">
+                <ListBox.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal"/>
+                    </ItemsPanelTemplate>
+                </ListBox.ItemsPanel>
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <Border Background="{StaticResource PanelHover}" CornerRadius="4"
+                                Margin="0,0,6,0" Padding="10,5">
+                            <TextBlock Text="{Binding Name}" FontSize="12"
+                                       Foreground="{StaticResource Text}"/>
+                        </Border>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+
+            <!-- Список каналов в выбранной группе -->
+            <ListBox x:Name="ChannelList" Background="Transparent" BorderThickness="0"
+                     AllowDrop="True"
+                     PreviewMouseLeftButtonDown="OnChannelMouseDown"
+                     PreviewMouseMove="OnChannelMouseMove"
+                     MouseLeftButtonUp="OnChannelClick"
+                     Drop="OnChannelDrop">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <Border Background="Transparent" Padding="0,3">
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="=" Width="20" Height="22" FontSize="12"
+                                        Margin="0,0,6,0"
+                                        Background="Transparent" Foreground="{StaticResource TextDim}"
+                                        BorderThickness="0" Cursor="SizeWE"
+                                        Tag="{Binding}"/>
+                                <TextBlock Text="{Binding Title}" FontSize="12"
+                                           VerticalAlignment="Center" Width="230"
+                                           Foreground="{StaticResource Text}"
+                                           TextTrimming="CharacterEllipsis"/>
+                                <Button Content="★" Width="24" Height="22" FontSize="12"
+                                        Click="OnPinClick" Tag="{Binding}"
+                                        Background="Transparent"
+                                        Foreground="{StaticResource TextDim}"
+                                        BorderThickness="0"/>
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </DockPanel>
+    </Grid>
+</UserControl>

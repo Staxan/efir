@@ -1,6 +1,7 @@
 <Window x:Class="Efir.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="clr-namespace:Efir.Controls"
         Title="Efir 1.0.0"
         Height="520" Width="820"
         MinHeight="420" MinWidth="700"
@@ -93,6 +94,10 @@
                        Foreground="{StaticResource TextDim}"
                        HorizontalAlignment="Center" VerticalAlignment="Center"
                        Visibility="Collapsed"/>
+
+            <!-- Шторка: выезжает справа по правому клику -->
+            <ctrl:Drawer x:Name="DrawerControl" HorizontalAlignment="Right"
+                         Visibility="Collapsed"/>
         </Grid>
 
         <!-- Правая колонка: избранное и продолжение просмотра -->
@@ -120,7 +125,7 @@
 
                 <ListBox x:Name="FavoritesList" Background="Transparent"
                          BorderThickness="0" Foreground="{StaticResource Text}"
-                         MouseDoubleClick="OnFavoriteDoubleClick">
+                         MouseLeftButtonUp="OnFavoriteClick">
                     <ListBox.ItemTemplate>
                         <DataTemplate>
                             <StackPanel Margin="0,4">
