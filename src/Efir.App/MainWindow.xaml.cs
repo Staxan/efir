@@ -57,6 +57,7 @@ public partial class MainWindow : Window
     private MediaKind _favFilter = MediaKind.Channel;
     private bool _webReady;
     private bool _fullscreen;
+    private long _lastDoubleClickAt;
     private WindowStateSnapshot? _windowBeforeFullscreen;
     private string _lastUrl = "";
     private string _lastTitle = "";
@@ -111,10 +112,11 @@ public partial class MainWindow : Window
             Web.CoreWebView2.DocumentTitleChanged += (_, _) =>
             {
                 _lastTitle = Web.CoreWebView2.DocumentTitle;
-                Title = $"Efir 1.0.4 — {_adapter.Info.Title} — {_lastTitle}";
+                Title = $"Efir 1.0.5 — {_adapter.Info.Title} — {_lastTitle}";
             };
 
             Web.CoreWebView2.Navigate(_adapter.LoginUrl);
+            UpdateFilterHighlight();
             RefreshFavorites();
         }
         catch (Exception ex)
@@ -150,7 +152,7 @@ public partial class MainWindow : Window
         {
             _lastUrl = Web.CoreWebView2.Source;
             _lastTitle = Web.CoreWebView2.DocumentTitle;
-            Title = $"Efir 1.0.4 — {_adapter.Info.Title} — {_lastTitle}";
+            Title = $"Efir 1.0.5 — {_adapter.Info.Title} — {_lastTitle}";
             Log($"nav ok={e.IsSuccess} url={_lastUrl}");
         }
     }
@@ -251,7 +253,30 @@ public partial class MainWindow : Window
     {
         if (sender is not Button { Tag: string tag }) return;
         _favFilter = (MediaKind)int.Parse(tag);
+        UpdateFilterHighlight();
         RefreshFavorites();
+    }
+
+    /// <summary>Подсвечивает активную кнопку фильтра избранного (каналы/фильмы/сериалы).</summary>
+    private void UpdateFilterHighlight()
+    {
+        var accent = (System.Windows.Media.Brush)FindResource("Accent");
+        var transparent = System.Windows.Media.Brushes.Transparent;
+        var text = (System.Windows.Media.Brush)FindResource("Text");
+
+        foreach (var (button, kind) in new[]
+                 {
+                     (FavChannelsButton, MediaKind.Channel),
+                     (FavMoviesButton, MediaKind.Movie),
+                     (FavSeriesButton, MediaKind.Series)
+                 })
+        {
+            if (button is null) continue;
+            var active = kind == _favFilter;
+            button.Background = active ? accent : transparent;
+            button.Foreground = active ? System.Windows.Media.Brushes.White : text;
+            button.BorderThickness = active ? new Thickness(0) : new Thickness(1);
+        }
     }
 
     private void RefreshFavorites()
@@ -316,6 +341,19 @@ public partial class MainWindow : Window
             return;
         }
 
+        // Двойной клик приходит дважды: из JS (страница) и из WPF (окно).
+        // Гасим дубль в пределах 250 мс, иначе полный экран включается/выключается
+        // одним нажатием и окно уходит в неверное состояние.
+        var now = Environment.TickCount64;
+        if (gesture.EndsWith("LeftDouble", StringComparison.Ordinal) && now - _lastDoubleClickAt < 250)
+        {
+            return;
+        }
+        if (gesture.EndsWith("LeftDouble", StringComparison.Ordinal))
+        {
+            _lastDoubleClickAt = now;
+        }
+
         Log($"gesture {gesture} -> {action}");
         MouseInputRouter.Execute(action, this, ExecuteAction);
     }
@@ -357,6 +395,12 @@ public partial class MainWindow : Window
     if (e.shiftKey) p += 'Shift+';
     send(p + (e.deltaY < 0 ? 'WheelUp' : 'WheelDown'));
   }, { capture: true, passive: true });
+
+  // Двойной клик: только сам двойной клик (detail >= 2), обычный клик НЕ трогаем,
+  // иначе сайт перестаёт открывать каналы и фильмы.
+  document.addEventListener('dblclick', function (e) {
+    send('LeftDouble');
+  }, { capture: true, passive: true });
 })();";
 
     private void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
@@ -371,6 +415,8 @@ public partial class MainWindow : Window
     private void ToggleFullscreenMode()
     {
         _fullscreen = !_fullscreen;
+
+        // Панели прячем всегда — в полном экране остаётся только плеер.
         LeftPanel.Visibility = _fullscreen ? Visibility.Collapsed : Visibility.Visible;
         RightPanel.Visibility = _fullscreen ? Visibility.Collapsed : Visibility.Visible;
         LeftColumn.Width = _fullscreen ? new GridLength(0) : new GridLength(230);
@@ -379,20 +425,21 @@ public partial class MainWindow : Window
         if (_fullscreen)
         {
             _windowBeforeFullscreen = new WindowStateSnapshot(
-                WindowStyle, WindowState, Left, Top, Width, Height);
+                WindowStyle, WindowState, Left, Top, Width, Height, ResizeMode);
+
+            // Важно: НЕ выставляем координаты/размеры руками. Ручные Left/Top/Width
+            // на двух мониторах давали окно на оба экрана. Достаточно убрать рамку
+            // и развернуть окно — ОС сама развернёт его на ТЕКУЩИЙ монитор.
+            ResizeMode = ResizeMode.NoResize;
             WindowStyle = WindowStyle.None;
-            WindowState = WindowState.Normal;
-            Left = SystemParameters.VirtualScreenLeft;
-            Top = SystemParameters.VirtualScreenTop;
-            Width = SystemParameters.VirtualScreenWidth;
-            Height = SystemParameters.VirtualScreenHeight;
-            Topmost = true;
+            WindowState = WindowState.Maximized;
         }
         else if (_windowBeforeFullscreen is { } snapshot)
         {
-            Topmost = false;
+            // Возврат: сначала обычное состояние, потом рамка, потом геометрия.
+            WindowState = WindowState.Normal;
             WindowStyle = snapshot.WindowStyle;
-            WindowState = snapshot.WindowState;
+            ResizeMode = snapshot.ResizeMode;
             Left = snapshot.Left;
             Top = snapshot.Top;
             Width = snapshot.Width;
@@ -404,7 +451,7 @@ public partial class MainWindow : Window
     /// <summary>Параметры окна до входа в полный экран.</summary>
     private sealed record WindowStateSnapshot(
         WindowStyle WindowStyle, WindowState WindowState,
-        double Left, double Top, double Width, double Height);
+        double Left, double Top, double Width, double Height, ResizeMode ResizeMode);
 
     private void ExecuteAction(ActionId action)
     {
