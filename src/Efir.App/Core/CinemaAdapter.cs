@@ -54,7 +54,7 @@ public sealed class OkkoAdapter : CinemaAdapterBase
 
     public override string LoginUrl => "https://okko.tv/";
     public override string ChannelsUrl => "https://okko.tv/tv";
-    public override string CatalogUrl => "https://okko.tv/";
+    public override string CatalogUrl => "https://okko.tv/movie";
     public override string SearchUrl(string query) =>
         $"https://okko.tv/search?q={Uri.EscapeDataString(query)}";
 }
@@ -76,7 +76,7 @@ public sealed class KionAdapter : CinemaAdapterBase
 
     public override string LoginUrl => "https://kion.ru/";
     public override string ChannelsUrl => "https://kion.ru/tv";
-    public override string CatalogUrl => "https://kion.ru/";
+    public override string CatalogUrl => "https://kion.ru/film";
     public override string SearchUrl(string query) =>
         $"https://kion.ru/search?q={Uri.EscapeDataString(query)}";
 }

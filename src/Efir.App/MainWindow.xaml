@@ -11,13 +11,13 @@
 
     <Grid>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="230"/>
+            <ColumnDefinition x:Name="LeftColumn" Width="230"/>
             <ColumnDefinition Width="*"/>
-            <ColumnDefinition Width="320"/>
+            <ColumnDefinition x:Name="RightColumn" Width="320"/>
         </Grid.ColumnDefinitions>
 
         <!-- Левая колонка: кинотеатры и разделы -->
-        <Border Grid.Column="0" Background="{StaticResource Panel}"
+        <Border x:Name="LeftPanel" Grid.Column="0" Background="{StaticResource Panel}"
                 BorderBrush="{StaticResource Border}" BorderThickness="0,0,1,0">
             <StackPanel Margin="16">
                 <TextBlock Text="Efir" FontSize="26" FontWeight="Bold"
@@ -66,6 +66,11 @@
 
                 <Separator Margin="0,12" Background="{StaticResource Border}"/>
 
+                <Button Content="+ В избранное" Click="OnAddFavoriteClick"
+                        Margin="0,0,0,8" Padding="8,8" FontSize="13"
+                        Background="{StaticResource Accent}" Foreground="White"
+                        BorderThickness="0"/>
+
                 <UniformGrid Columns="2">
                     <Button Content="Пауза" Click="OnPlayPauseClick"
                             Margin="0,0,4,8" Padding="8,8" FontSize="13"
@@ -91,7 +96,7 @@
         </Grid>
 
         <!-- Правая колонка: избранное и продолжение просмотра -->
-        <Border Grid.Column="2" Background="{StaticResource Panel}"
+        <Border x:Name="RightPanel" Grid.Column="2" Background="{StaticResource Panel}"
                 BorderBrush="{StaticResource Border}" BorderThickness="1,0,0,0">
             <DockPanel Margin="16">
                 <TextBlock DockPanel.Dock="Top" Text="Избранное" FontSize="18"

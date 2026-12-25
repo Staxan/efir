@@ -56,6 +56,8 @@ public partial class MainWindow : Window
     private ICinemaAdapter _adapter = CinemaRegistry.All[0];
     private MediaKind _favFilter = MediaKind.Channel;
     private bool _webReady;
+    private bool _fullscreen;
+    private WindowStateSnapshot? _windowBeforeFullscreen;
     private string _lastUrl = "";
     private string _lastTitle = "";
 
@@ -74,6 +76,7 @@ public partial class MainWindow : Window
         CinemaList.ItemsSource = CinemaRegistry.All.Select(a => a.Info).ToList();
         Loaded += OnLoaded;
         Closed += (_, _) => _library.Dispose();
+        PreviewKeyDown += OnWindowKeyDown;
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
@@ -97,10 +100,19 @@ public partial class MainWindow : Window
             Web.CoreWebView2.Settings.IsWebMessageEnabled = true;
             Web.CoreWebView2.NavigationStarting += OnNavigationStarting;
             Web.CoreWebView2.NewWindowRequested += OnNewWindowRequested;
+            Web.CoreWebView2.WebMessageReceived += OnWebMessageReceived;
+            Web.CoreWebView2.DOMContentLoaded += async (_, _) =>
+            {
+                try { await Web.CoreWebView2.ExecuteScriptAsync(GestureScript); } catch { }
+            };
+            Web.CoreWebView2.NavigationCompleted += async (_, _) =>
+            {
+                try { await Web.CoreWebView2.ExecuteScriptAsync(GestureScript); } catch { }
+            };
             Web.CoreWebView2.DocumentTitleChanged += (_, _) =>
             {
                 _lastTitle = Web.CoreWebView2.DocumentTitle;
-                Title = $"Efir 1.0.2 — {_adapter.Info.Title} — {_lastTitle}";
+                Title = $"Efir 1.0.3 — {_adapter.Info.Title} — {_lastTitle}";
             };
 
             Web.CoreWebView2.Navigate(_adapter.LoginUrl);
@@ -139,7 +151,7 @@ public partial class MainWindow : Window
         {
             _lastUrl = Web.CoreWebView2.Source;
             _lastTitle = Web.CoreWebView2.DocumentTitle;
-            Title = $"Efir 1.0.2 — {_adapter.Info.Title} — {_lastTitle}";
+            Title = $"Efir 1.0.3 — {_adapter.Info.Title} — {_lastTitle}";
             Log($"nav ok={e.IsSuccess} url={_lastUrl}");
         }
     }
@@ -178,6 +190,8 @@ public partial class MainWindow : Window
     }
 
     private void OnLoginClick(object sender, RoutedEventArgs e) => NavigateTo(_adapter.LoginUrl);
+
+    private void OnAddFavoriteClick(object sender, RoutedEventArgs e) => AddCurrentToFavorites();
 
     private void OnChannelsClick(object sender, RoutedEventArgs e) => NavigateTo(_adapter.ChannelsUrl);
 
@@ -287,48 +301,160 @@ public partial class MainWindow : Window
     }
 
     // --- Мышь: настраиваемые жесты ---
+    //
+    // ВАЖНО: события мыши над областями WebView2 НЕ доходят ни до WPF-окна, ни до
+    // PreviewMouse-обработчиков — WebView2 забирает ввод себе. Поэтому жесты
+    // обрабатываются: (1) в самом окне — для своих элементов (панели, кнопки),
+    // (2) внутри страницы — через JS-перехватчик, который шлёт жесты обратно
+    // через WebMessage. Оба пути ведут в один обработчик OnGestureDetected.
 
-    /// <summary>Определить, пришло ли событие от WebView2 (внутри страницы).</summary>
-    private bool IsFromWebContent(object originalSource) =>
-        originalSource is DependencyObject d && FindParent<Microsoft.Web.WebView2.Wpf.WebView2>(d) is not null;
-
-    private static T? FindParent<T>(DependencyObject? node) where T : DependencyObject
+    /// <summary>Единая точка: распознанный жест → действие.</summary>
+    /// <summary>Клавиатурные дубли: F11 — полный экран, Esc — выход, Пробел — пауза.</summary>
+    private void OnWindowKeyDown(object sender, KeyEventArgs e)
     {
-        while (node is not null)
+        switch (e.Key)
         {
-            if (node is T target) return target;
-            node = System.Windows.Media.VisualTreeHelper.GetParent(node);
+            case Key.F11:
+                ToggleFullscreenMode();
+                e.Handled = true;
+                break;
+            case Key.Escape when _fullscreen:
+                ToggleFullscreenMode();
+                e.Handled = true;
+                break;
         }
-        return null;
+    }
+
+    private void OnGestureDetected(string gesture)
+    {
+        var action = _input.Resolve(gesture);
+        if (action == ActionId.None)
+        {
+            return;
+        }
+
+        Log($"gesture {gesture} -> {action}");
+        MouseInputRouter.Execute(action, this, ExecuteAction);
     }
 
     private void OnPreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
+        // Свои элементы окна: кнопки панелей, список избранного и т.п.
         var gesture = MouseInputRouter.DescribeButton(e.ChangedButton, e.ClickCount, Keyboard.Modifiers);
-        var action = _input.Resolve(gesture);
-        if (action == ActionId.None) return;
-
-        // Жесты, работающие внутри области страницы (когда фокус у плеера), применяем тут же.
-        if (IsFromWebContent(e.OriginalSource) || action is ActionId.Fullscreen or ActionId.ToggleFavorites)
-        {
-            MouseInputRouter.Execute(action, this, ExecuteAction);
-        }
+        OnGestureDetected(gesture);
     }
 
     private void OnPreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
+        // Колесо над своими элементами окна.
         var gesture = MouseInputRouter.DescribeWheel(e.Delta, Keyboard.Modifiers);
-        var action = _input.Resolve(gesture);
-        if (action == ActionId.None) return;
+        if (_input.Resolve(gesture) == ActionId.None)
+        {
+            return;
+        }
 
-        MouseInputRouter.Execute(action, this, ExecuteAction);
+        OnGestureDetected(gesture);
         e.Handled = true;
     }
+
+    /// <summary>
+    /// JS-перехватчик внутри страницы: мышь над плеером/сайтом приходит сюда,
+    /// а результат уходит в приложение через WebMessage. Слушатель ставится на
+    /// каждый документ и «живёт» при SPA-навигации, поэтому вешаем на
+    /// DocumentCreated и переподключаем при каждом переходе.
+    /// </summary>
+    private const string GestureScript = @"(function () {
+  if (window.__efirHooked) return;
+  window.__efirHooked = true;
+  var send = function (gesture) { try { window.chrome.webview.postMessage('gesture:' + gesture); } catch (e) {} };
+
+  function gestureOf(e, isWheel) {
+    var prefix = '';
+    if (e.ctrlKey) prefix += 'Ctrl+';
+    if (e.altKey) prefix += 'Alt+';
+    if (e.shiftKey) prefix += 'Shift+';
+    if (isWheel) return prefix + (e.deltaY < 0 ? 'WheelUp' : 'WheelDown');
+    var b = e.button === 0 ? 'Left' : (e.button === 1 ? 'Middle' : (e.button === 2 ? 'Right' : null));
+    if (!b) return null;
+    if (b === 'Left' && e.detail >= 2) b = 'LeftDouble';
+    return prefix + b;
+  }
+
+  document.addEventListener('mousedown', function (e) {
+    if (e.target && e.target.closest && e.target.closest('video')) {
+      return; // на видео отдаём клик родному плееру
+    }
+    var g = gestureOf(e, false);
+    if (g) send(g);
+  }, true);
+
+  document.addEventListener('wheel', function (e) {
+    var g = gestureOf(e, true);
+    if (!g) return;
+    send(g);
+    if (e.ctrlKey || e.altKey) e.preventDefault();
+  }, { capture: true, passive: false });
+
+  document.addEventListener('contextmenu', function (e) { e.preventDefault(); }, true);
+})();";
+
+    private void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        if (e.TryGetWebMessageAsString() is { } message && message.StartsWith("gesture:"))
+        {
+            OnGestureDetected(message["gesture:".Length..]);
+        }
+    }
+
+    /// <summary>Полноэкранный режим: панели скрываем, плеер — на весь экран.</summary>
+    private void ToggleFullscreenMode()
+    {
+        _fullscreen = !_fullscreen;
+        LeftPanel.Visibility = _fullscreen ? Visibility.Collapsed : Visibility.Visible;
+        RightPanel.Visibility = _fullscreen ? Visibility.Collapsed : Visibility.Visible;
+        LeftColumn.Width = _fullscreen ? new GridLength(0) : new GridLength(230);
+        RightColumn.Width = _fullscreen ? new GridLength(0) : new GridLength(320);
+
+        if (_fullscreen)
+        {
+            _windowBeforeFullscreen = new WindowStateSnapshot(
+                WindowStyle, WindowState, Left, Top, Width, Height);
+            WindowStyle = WindowStyle.None;
+            WindowState = WindowState.Normal;
+            Left = SystemParameters.VirtualScreenLeft;
+            Top = SystemParameters.VirtualScreenTop;
+            Width = SystemParameters.VirtualScreenWidth;
+            Height = SystemParameters.VirtualScreenHeight;
+            Topmost = true;
+        }
+        else if (_windowBeforeFullscreen is { } snapshot)
+        {
+            Topmost = false;
+            WindowStyle = snapshot.WindowStyle;
+            WindowState = snapshot.WindowState;
+            Left = snapshot.Left;
+            Top = snapshot.Top;
+            Width = snapshot.Width;
+            Height = snapshot.Height;
+            _windowBeforeFullscreen = null;
+        }
+    }
+
+    /// <summary>Параметры окна до входа в полный экран.</summary>
+    private sealed record WindowStateSnapshot(
+        WindowStyle WindowStyle, WindowState WindowState,
+        double Left, double Top, double Width, double Height);
 
     private void ExecuteAction(ActionId action)
     {
         switch (action)
         {
+            case ActionId.Fullscreen:
+                // Переключаем полноэкранный режим и прячем боковые панели:
+                // в полном экране остаётся только плеер.
+                ToggleFullscreenMode();
+                break;
+
             case ActionId.PlayPause:
                 OnPlayPauseClick(this, new RoutedEventArgs());
                 break;

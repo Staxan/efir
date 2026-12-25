@@ -75,17 +75,77 @@ public static class MouseInputRouter
         {
             case ActionId.None:
                 return;
-            case ActionId.Fullscreen:
-                window.WindowStyle = window.WindowStyle == WindowStyle.None
-                    ? WindowStyle.SingleBorderWindow
-                    : WindowStyle.None;
-                window.WindowState = window.WindowState == WindowState.Maximized
-                    ? WindowState.Normal
-                    : WindowState.Maximized;
-                break;
             default:
                 onHandled?.Invoke(action);
                 break;
+        }
+    }
+
+    /// <summary>
+    /// Полноэкранный режим: боковые панели скрываются, рамка убирается,
+    /// окно занимает весь монитор. Повторный вызов возвращает всё обратно.
+    /// </summary>
+    private static void ToggleFullscreen(Window window)
+    {
+        var state = FullscreenState.GetValue(window);
+        if (state == null)
+        {
+            state = new FullscreenState
+            {
+                WindowStyle = window.WindowStyle,
+                WindowState = window.WindowState
+            };
+            state.Left = window.Left;
+            state.Top = window.Top;
+            state.Width = window.Width;
+            state.Height = window.Height;
+            FullscreenState.SetValue(window, state);
+
+            window.WindowStyle = WindowStyle.None;
+            window.WindowState = WindowState.Normal;
+            window.Left = SystemParameters.VirtualScreenLeft;
+            window.Top = SystemParameters.VirtualScreenTop;
+            window.Width = SystemParameters.VirtualScreenWidth;
+            window.Height = SystemParameters.VirtualScreenHeight;
+            window.Topmost = true;
+        }
+        else
+        {
+            window.Topmost = false;
+            window.WindowStyle = state.WindowStyle;
+            window.WindowState = state.WindowState;
+            window.Left = state.Left;
+            window.Top = state.Top;
+            window.Width = state.Width;
+            window.Height = state.Height;
+            FullscreenState.SetValue(window, null);
+        }
+    }
+}
+
+/// <summary>
+/// Сохраняет параметры окна до входа в полный экран, чтобы вернуть их при выходе.
+/// </summary>
+internal sealed class FullscreenState
+{
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Window, FullscreenState> Map = new();
+
+    public WindowStyle WindowStyle { get; set; }
+    public WindowState WindowState { get; set; }
+    public double Left { get; set; }
+    public double Top { get; set; }
+    public double Width { get; set; }
+    public double Height { get; set; }
+
+    public static FullscreenState? GetValue(Window window) =>
+        Map.TryGetValue(window, out var state) ? state : null;
+
+    public static void SetValue(Window window, FullscreenState? state)
+    {
+        Map.Remove(window);
+        if (state is not null)
+        {
+            Map.Add(window, state);
         }
     }
 }
