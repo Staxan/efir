@@ -1,0 +1,38 @@
+# Универсальный ключ для Windows-установок; для деплоя средств не требуется.
+*.save
+*.user
+
+# Сборка
+bin/
+obj/
+publish/
+*.AppPackages/
+AppPackages/
+*-build*/
+*.msix
+*.msixbundle
+*.appx
+
+# Локальные данные (избранное, кэш, логи) — никогда не коммитим
+data/
+*.db
+*.db-shm
+*.db-wal
+*.log
+
+# Секреты и доступы
+secrets/
+*.secrets.json
+.env
+.env.*
+
+# IDE
+.vs/
+.idea/
+.vscode/
+*.swp
+Thumbs.db
+desktop.ini
+
+# Прочее
+.DS_Store

@@ -1,0 +1,12 @@
+<Project>
+
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+    <Company>Staxan</Company>
+    <Product>Efir</Product>
+    <Description>Персональный Windows-клиент для просмотра Okko и Kion</Description>
+    <Authors>Staxan</Authors>
+    <Copyright>Copyright (c) 2026 Staxan</Copyright>
+  </PropertyGroup>
+
+</Project>
