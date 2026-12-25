@@ -56,6 +56,7 @@ public partial class MainWindow : Window
     private ICinemaAdapter _adapter = CinemaRegistry.All[0];
     private MediaKind _favFilter = MediaKind.Channel;
     private bool _webReady;
+    private readonly Controls.DrawerWindow _drawerWindow;
     private bool _fullscreen;
     private long _lastDoubleClickAt;
     private WindowStateSnapshot? _windowBeforeFullscreen;
@@ -75,9 +76,12 @@ public partial class MainWindow : Window
         _input = InputConfig.Load(_inputPath);
 
         CinemaList.ItemsSource = CinemaRegistry.All.Select(a => a.Info).ToList();
-        DrawerControl.VolumeChanged += (_, v) => SetVolume(v);
-        DrawerControl.MuteToggled += (_, _) => { _muted = !_muted; ApplyMute(); };
-        DrawerControl.ItemOpened += (_, row) => NavigateTo(row.Url);
+        _drawerWindow = new Controls.DrawerWindow { Owner = this };
+        _drawerWindow.Drawer.VolumeChanged += (_, v) => SetVolume(v);
+        _drawerWindow.Drawer.MuteToggled += (_, _) => { _muted = !_muted; ApplyMute(); };
+        _drawerWindow.Drawer.ItemOpened += (_, row) => NavigateTo(row.Url);
+        _drawerWindow.CloseRequested += (_, _) => CloseDrawer();
+        _drawerWindow.Drawer.CloseRequested += (_, _) => CloseDrawer();
 
         Loaded += OnLoaded;
         Closed += (_, _) => _library.Dispose();
@@ -116,11 +120,11 @@ public partial class MainWindow : Window
             Web.CoreWebView2.DocumentTitleChanged += (_, _) =>
             {
                 _lastTitle = Web.CoreWebView2.DocumentTitle;
-                Title = $"Efir 1.1.1 — {_adapter.Info.Title} — {_lastTitle}";
+                Title = $"Efir 1.1.2 — {_adapter.Info.Title} — {_lastTitle}";
             };
 
             Web.CoreWebView2.Navigate(_adapter.LoginUrl);
-            DrawerControl.Bind(_library, _adapter.Info.Id);
+            _drawerWindow.Drawer.Bind(_library, _adapter.Info.Id);
             UpdateFilterHighlight();
             RefreshFavorites();
         }
@@ -157,7 +161,7 @@ public partial class MainWindow : Window
         {
             _lastUrl = Web.CoreWebView2.Source;
             _lastTitle = Web.CoreWebView2.DocumentTitle;
-            Title = $"Efir 1.1.1 — {_adapter.Info.Title} — {_lastTitle}";
+            Title = $"Efir 1.1.2 — {_adapter.Info.Title} — {_lastTitle}";
             Log($"nav ok={e.IsSuccess} url={_lastUrl}");
         }
     }
@@ -197,7 +201,9 @@ public partial class MainWindow : Window
 
     private void OnLoginClick(object sender, RoutedEventArgs e) => NavigateTo(_adapter.LoginUrl);
 
-    private void OnAddFavoriteClick(object sender, RoutedEventArgs e) => AddCurrentToFavorites(DrawerControl.CurrentGroupId);
+    private void OnMenuClick(object sender, RoutedEventArgs e) => ToggleDrawer();
+
+    private void OnAddFavoriteClick(object sender, RoutedEventArgs e) => AddCurrentToFavorites(_drawerWindow.Drawer.CurrentGroupId);
 
     private void OnChannelsClick(object sender, RoutedEventArgs e) => NavigateTo(_adapter.ChannelsUrl);
 
@@ -336,7 +342,7 @@ public partial class MainWindow : Window
         };
         _library.Upsert(item);
         RefreshFavorites();
-        DrawerControl.Reload();
+        _drawerWindow.Drawer.Reload();
         Log($"favorite added: {item.Kind} {item.Title}");
     }
 
@@ -347,18 +353,6 @@ public partial class MainWindow : Window
     // обрабатываются: (1) в самом окне — для своих элементов (панели, кнопки),
     // (2) внутри страницы — через JS-перехватчик, который шлёт жесты обратно
     // через WebMessage. Оба пути ведут в один обработчик OnGestureDetected.
-
-    /// <summary>Пришло ли событие из шторки (тогда колесо = прокрутка списка).</summary>
-    private bool IsInsideDrawer(object originalSource)
-    {
-        if (originalSource is not DependencyObject node) return false;
-        while (node is not null)
-        {
-            if (ReferenceEquals(node, DrawerControl)) return true;
-            node = System.Windows.Media.VisualTreeHelper.GetParent(node);
-        }
-        return false;
-    }
 
     /// <summary>Единая точка: распознанный жест → действие.</summary>
     private void OnGestureDetected(string gesture)
@@ -396,33 +390,49 @@ public partial class MainWindow : Window
     /// <summary>Правый клик по своим панелям тоже открывает шторку.</summary>
     private void OnPreviewMouseUp(object sender, MouseButtonEventArgs e)
     {
-        if (e.ChangedButton == MouseButton.Right && !IsInsideDrawer(e.OriginalSource))
+        if (e.ChangedButton == MouseButton.Right)
         {
             ToggleDrawer();
         }
     }
 
     /// <summary>Показать/скрыть шторку и перечитать данные.</summary>
+    /// <summary>
+    /// Показать/скрыть шторку. Шторка — отдельное окно: WebView2 рисуется
+    /// нативным HWND поверх WPF, поэтому внутри окна Efir её не видно.
+    /// </summary>
     private void ToggleDrawer()
     {
-        var opening = DrawerControl.Visibility != Visibility.Visible;
-        DrawerControl.Visibility = opening ? Visibility.Visible : Visibility.Collapsed;
-        Log($"drawer {(opening ? "open" : "close")}");
-
-        if (opening)
+        if (_drawerWindow.IsVisible)
         {
-            DrawerControl.Bind(_library, _adapter.Info.Id);
+            CloseDrawer();
         }
+        else
+        {
+            OpenDrawer();
+        }
+    }
+
+    private void OpenDrawer()
+    {
+        _drawerWindow.Drawer.Bind(_library, _adapter.Info.Id);
+        _drawerWindow.Height = Math.Max(320, ActualHeight - 40);
+        _drawerWindow.Left = Left + ActualWidth - _drawerWindow.Width;
+        _drawerWindow.Top = Top + 20;
+        _drawerWindow.Show();
+        _drawerWindow.Activate();
+        Log("drawer open");
+    }
+
+    private void CloseDrawer()
+    {
+        if (!_drawerWindow.IsVisible) return;
+        _drawerWindow.Hide();
+        Log("drawer close");
     }
 
     private void OnPreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
-        // Колесо НАД ШТОРКОЙ — это прокрутка её списков, а не громкость.
-        if (DrawerControl.Visibility == Visibility.Visible && IsInsideDrawer(e.OriginalSource))
-        {
-            return;
-        }
-
         // Колесо над своими элементами окна.
         var gesture = MouseInputRouter.DescribeWheel(e.Delta, Keyboard.Modifiers);
         if (_input.Resolve(gesture) == ActionId.None)

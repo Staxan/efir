@@ -80,6 +80,11 @@ public partial class Drawer : UserControl
 
     private void OnMuteClick(object sender, RoutedEventArgs e) => MuteToggled?.Invoke(this, EventArgs.Empty);
 
+    /// <summary>Крестик: закрыть шторку (обрабатывает окно-контейнер).</summary>
+    public event EventHandler? CloseRequested;
+
+    private void OnCloseClick(object sender, RoutedEventArgs e) => CloseRequested?.Invoke(this, EventArgs.Empty);
+
     // --- Недосмотренные ---
 
     public event EventHandler<FavoriteRow>? ItemOpened;

@@ -1,7 +1,6 @@
 <Window x:Class="Efir.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:ctrl="clr-namespace:Efir.Controls"
         Title="Efir 1.0.0"
         Height="520" Width="820"
         MinHeight="420" MinWidth="700"
@@ -68,6 +67,11 @@
 
                 <Separator Margin="0,12" Background="{StaticResource Border}"/>
 
+                <Button Content="Меню" Click="OnMenuClick"
+                        Margin="0,0,0,8" Padding="8,8" FontSize="13"
+                        Background="Transparent" Foreground="{StaticResource Text}"
+                        BorderBrush="{StaticResource Border}" BorderThickness="1"/>
+
                 <Button Content="+ В избранное" Click="OnAddFavoriteClick"
                         Margin="0,0,0,8" Padding="8,8" FontSize="13"
                         Background="{StaticResource Accent}" Foreground="White"
@@ -96,10 +100,6 @@
                        HorizontalAlignment="Center" VerticalAlignment="Center"
                        Visibility="Collapsed"/>
 
-            <!-- Шторка: выезжает справа поверх плеера по правому клику -->
-            <ctrl:Drawer x:Name="DrawerControl" HorizontalAlignment="Right"
-                         VerticalAlignment="Stretch" Panel.ZIndex="10"
-                         Visibility="Collapsed"/>
         </Grid>
 
         <!-- Правая колонка: избранное и продолжение просмотра -->
