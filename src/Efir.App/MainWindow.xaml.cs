@@ -76,7 +76,6 @@ public partial class MainWindow : Window
         CinemaList.ItemsSource = CinemaRegistry.All.Select(a => a.Info).ToList();
         Loaded += OnLoaded;
         Closed += (_, _) => _library.Dispose();
-        PreviewKeyDown += OnWindowKeyDown;
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
@@ -112,7 +111,7 @@ public partial class MainWindow : Window
             Web.CoreWebView2.DocumentTitleChanged += (_, _) =>
             {
                 _lastTitle = Web.CoreWebView2.DocumentTitle;
-                Title = $"Efir 1.0.3 — {_adapter.Info.Title} — {_lastTitle}";
+                Title = $"Efir 1.0.4 — {_adapter.Info.Title} — {_lastTitle}";
             };
 
             Web.CoreWebView2.Navigate(_adapter.LoginUrl);
@@ -151,7 +150,7 @@ public partial class MainWindow : Window
         {
             _lastUrl = Web.CoreWebView2.Source;
             _lastTitle = Web.CoreWebView2.DocumentTitle;
-            Title = $"Efir 1.0.3 — {_adapter.Info.Title} — {_lastTitle}";
+            Title = $"Efir 1.0.4 — {_adapter.Info.Title} — {_lastTitle}";
             Log($"nav ok={e.IsSuccess} url={_lastUrl}");
         }
     }
@@ -309,22 +308,6 @@ public partial class MainWindow : Window
     // через WebMessage. Оба пути ведут в один обработчик OnGestureDetected.
 
     /// <summary>Единая точка: распознанный жест → действие.</summary>
-    /// <summary>Клавиатурные дубли: F11 — полный экран, Esc — выход, Пробел — пауза.</summary>
-    private void OnWindowKeyDown(object sender, KeyEventArgs e)
-    {
-        switch (e.Key)
-        {
-            case Key.F11:
-                ToggleFullscreenMode();
-                e.Handled = true;
-                break;
-            case Key.Escape when _fullscreen:
-                ToggleFullscreenMode();
-                e.Handled = true;
-                break;
-        }
-    }
-
     private void OnGestureDetected(string gesture)
     {
         var action = _input.Resolve(gesture);
@@ -358,44 +341,22 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// JS-перехватчик внутри страницы: мышь над плеером/сайтом приходит сюда,
-    /// а результат уходит в приложение через WebMessage. Слушатель ставится на
-    /// каждый документ и «живёт» при SPA-навигации, поэтому вешаем на
-    /// DocumentCreated и переподключаем при каждом переходе.
+    /// JS-перехватчик внутри страницы. Слушает только колесо (с модификаторами и без) —
+    /// обычные клики, средняя кнопка и правый клик НЕ перехватываются, иначе сайт
+    /// кинотеатра перестаёт реагировать: каналы и фильмы не запускаются.
     /// </summary>
     private const string GestureScript = @"(function () {
   if (window.__efirHooked) return;
   window.__efirHooked = true;
-  var send = function (gesture) { try { window.chrome.webview.postMessage('gesture:' + gesture); } catch (e) {} };
-
-  function gestureOf(e, isWheel) {
-    var prefix = '';
-    if (e.ctrlKey) prefix += 'Ctrl+';
-    if (e.altKey) prefix += 'Alt+';
-    if (e.shiftKey) prefix += 'Shift+';
-    if (isWheel) return prefix + (e.deltaY < 0 ? 'WheelUp' : 'WheelDown');
-    var b = e.button === 0 ? 'Left' : (e.button === 1 ? 'Middle' : (e.button === 2 ? 'Right' : null));
-    if (!b) return null;
-    if (b === 'Left' && e.detail >= 2) b = 'LeftDouble';
-    return prefix + b;
-  }
-
-  document.addEventListener('mousedown', function (e) {
-    if (e.target && e.target.closest && e.target.closest('video')) {
-      return; // на видео отдаём клик родному плееру
-    }
-    var g = gestureOf(e, false);
-    if (g) send(g);
-  }, true);
+  var send = function (g) { try { window.chrome.webview.postMessage('gesture:' + g); } catch (e) {} };
 
   document.addEventListener('wheel', function (e) {
-    var g = gestureOf(e, true);
-    if (!g) return;
-    send(g);
-    if (e.ctrlKey || e.altKey) e.preventDefault();
-  }, { capture: true, passive: false });
-
-  document.addEventListener('contextmenu', function (e) { e.preventDefault(); }, true);
+    var p = '';
+    if (e.ctrlKey) p += 'Ctrl+';
+    if (e.altKey) p += 'Alt+';
+    if (e.shiftKey) p += 'Shift+';
+    send(p + (e.deltaY < 0 ? 'WheelUp' : 'WheelDown'));
+  }, { capture: true, passive: true });
 })();";
 
     private void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
@@ -459,7 +420,13 @@ public partial class MainWindow : Window
                 OnPlayPauseClick(this, new RoutedEventArgs());
                 break;
             case ActionId.ToggleFavorites:
-                Visibility = Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+                // Показываем/скрываем только панель избранного, окно остаётся на месте.
+                RightPanel.Visibility = RightPanel.Visibility == Visibility.Visible
+                    ? Visibility.Collapsed
+                    : Visibility.Visible;
+                RightColumn.Width = RightPanel.Visibility == Visibility.Visible
+                    ? new GridLength(320)
+                    : new GridLength(0);
                 break;
             case ActionId.FavoriteAdd:
                 AddCurrentToFavorites();
@@ -476,24 +443,98 @@ public partial class MainWindow : Window
             case ActionId.Mute:
             case ActionId.PictureInPicture:
             case ActionId.OpenCinemaMenu:
-                // Жесты, которые требуют реального плеера, обрабатывает страница кинотеатра.
-                var key = action switch
+                switch (action)
                 {
-                    ActionId.ChannelNext => "PageDown",
-                    ActionId.ChannelPrev => "PageUp",
-                    ActionId.SeekForward => "ArrowRight",
-                    ActionId.SeekBackward => "ArrowLeft",
-                    ActionId.VolumeUp => "ArrowUp",
-                    ActionId.VolumeDown => "ArrowDown",
-                    ActionId.Mute => "m",
-                    _ => null
-                };
-                if (key is not null && _webReady)
-                {
-                    _ = Web.CoreWebView2.ExecuteScriptAsync(
-                        $"window.dispatchEvent(new KeyboardEvent('keydown', {{key:'{key}', bubbles:true}}));");
+                    case ActionId.VolumeUp:
+                        SetVolume(_volume + VolumeStep);
+                        break;
+                    case ActionId.VolumeDown:
+                        SetVolume(_volume - VolumeStep);
+                        break;
+                    case ActionId.Mute:
+                        _muted = !_muted;
+                        ApplyMute();
+                        break;
+                    case ActionId.SeekForward:
+                        _ = SeekAsync(SeekStepSeconds);
+                        break;
+                    case ActionId.SeekBackward:
+                        _ = SeekAsync(-SeekStepSeconds);
+                        break;
+                    default:
+                        // Эти жесты — не наша логика: отдаём клавишу странице кинотеатра.
+                        DispatchKey(action switch
+                        {
+                            ActionId.ChannelNext => "PageDown",
+                            ActionId.ChannelPrev => "PageUp",
+                            ActionId.PictureInPicture => "i",
+                            _ => "m"
+                        });
+                        break;
                 }
                 break;
         }
+    }
+
+    // --- Громкость: своя, поверх WebView2 ---
+
+    private const double VolumeStep = 0.05;
+    private const double SeekStepSeconds = 10;
+    private double _volume = 1.0;
+    private bool _muted;
+
+    /// <summary>Установить громкость плеера (0..1) и показать её в статусе окна.</summary>
+    private void SetVolume(double value)
+    {
+        _volume = Math.Clamp(value, 0, 1);
+        _muted = _volume <= 0;
+        ApplyVolume();
+        ShowStatus(string.Empty);
+        Log($"volume {Math.Round(_volume * 100)}%");
+    }
+
+    private void ApplyMute()
+    {
+        ApplyVolume();
+        Log(_muted ? "mute on" : "mute off");
+    }
+
+    /// <summary>
+    /// Применяет громкость ко всем медиа на странице и к самому WebView2.
+    /// Работает и для <video> плеера кинотеатра, и для звука страницы в целом.
+    /// </summary>
+    private void ApplyVolume()
+    {
+        if (!_webReady) return;
+
+        var js = _muted
+            ? "document.querySelectorAll('video,audio').forEach(function(v){v.muted=true;});"
+            : $"document.querySelectorAll('video,audio').forEach(function(v){{v.muted=false;v.volume={_volume.ToString(System.Globalization.CultureInfo.InvariantCulture)};}});";
+        _ = Web.CoreWebView2.ExecuteScriptAsync(js);
+    }
+
+    /// <summary>Перемотка текущего видео на заданное число секунд.</summary>
+    private async Task SeekAsync(double seconds)
+    {
+        if (!_webReady) return;
+
+        var js = $@"(function(){{
+            var v = document.querySelector('video');
+            if (!v) return 'novideo';
+            try {{ v.currentTime = Math.max(0, v.currentTime + ({seconds.ToString(System.Globalization.CultureInfo.InvariantCulture)})); return 'ok'; }}
+            catch (e) {{ return 'err:' + e.message; }}
+        }})();";
+        var result = await Web.CoreWebView2.ExecuteScriptAsync(js);
+        Log($"seek {seconds}s -> {result}");
+    }
+
+    /// <summary>Отправить клавишу в страницу (для жестов, которые обрабатывает сайт).</summary>
+    private void DispatchKey(string key)
+    {
+        if (!_webReady || string.IsNullOrEmpty(key)) return;
+
+        _ = Web.CoreWebView2.ExecuteScriptAsync(
+            $"window.dispatchEvent(new KeyboardEvent('keydown', {{key:'{key}', bubbles:true}}));" +
+            $"document.activeElement && document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {{key:'{key}', bubbles:true}}));");
     }
 }

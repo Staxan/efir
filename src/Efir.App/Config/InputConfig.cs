@@ -57,14 +57,13 @@ public sealed class InputConfig
             new() { Gesture = "Left", Action = ActionId.PlayPause },
             new() { Gesture = "LeftDouble", Action = ActionId.Fullscreen },
             new() { Gesture = "Right", Action = ActionId.OpenCinemaMenu },
-            new() { Gesture = "Middle", Action = ActionId.ToggleFavorites },
+            new() { Gesture = "Middle", Action = ActionId.FavoriteAdd },
             new() { Gesture = "WheelUp", Action = ActionId.VolumeUp },
             new() { Gesture = "WheelDown", Action = ActionId.VolumeDown },
             new() { Gesture = "Alt+WheelUp", Action = ActionId.SeekForward },
             new() { Gesture = "Alt+WheelDown", Action = ActionId.SeekBackward },
             new() { Gesture = "Ctrl+WheelUp", Action = ActionId.ChannelNext },
-            new() { Gesture = "Ctrl+WheelDown", Action = ActionId.ChannelPrev },
-            new() { Gesture = "Ctrl+Middle", Action = ActionId.ExitToChannels }
+            new() { Gesture = "Ctrl+WheelDown", Action = ActionId.ChannelPrev }
         }
     };
 
