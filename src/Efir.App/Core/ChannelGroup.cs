@@ -10,4 +10,6 @@ public sealed class ChannelGroup
     public string CinemaId { get; set; } = "";
     public string Name { get; set; } = "";
     public int SortOrder { get; set; }
+    /// <summary>Активная (открытая) группа — для подсветки в шторке.</summary>
+    public bool IsActive { get; set; }
 }

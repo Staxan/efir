@@ -114,7 +114,7 @@ public partial class MainWindow : Window
             Web.CoreWebView2.DocumentTitleChanged += (_, _) =>
             {
                 _lastTitle = Web.CoreWebView2.DocumentTitle;
-                Title = $"Efir 1.1.3 — {_adapter.Info.Title} — {_lastTitle}";
+                Title = $"Efir 1.2.0 — {_adapter.Info.Title} — {_lastTitle}";
             };
 
             Web.CoreWebView2.Navigate(_adapter.LoginUrl);
@@ -154,7 +154,7 @@ public partial class MainWindow : Window
         {
             _lastUrl = Web.CoreWebView2.Source;
             _lastTitle = Web.CoreWebView2.DocumentTitle;
-            Title = $"Efir 1.1.3 — {_adapter.Info.Title} — {_lastTitle}";
+            Title = $"Efir 1.2.0 — {_adapter.Info.Title} — {_lastTitle}";
             Log($"nav ok={e.IsSuccess} url={_lastUrl}");
         }
     }
@@ -196,7 +196,13 @@ public partial class MainWindow : Window
 
     private void OnMenuClick(object sender, RoutedEventArgs e) => ToggleDrawer();
 
-    private void OnAddFavoriteClick(object sender, RoutedEventArgs e) => AddCurrentToFavorites(_drawerWindow?.Drawer.CurrentGroupId);
+    private void OnAddFavoriteClick(object sender, RoutedEventArgs e)
+    {
+        var groupId = _drawerWindow?.Drawer.CurrentGroupId;
+        AddCurrentToFavorites(groupId);
+        var groupName = _drawerWindow?.Drawer.CurrentGroupName ?? "Все";
+        ShowStatus($"Добавлено в «{groupName}»");
+    }
 
     private void OnChannelsClick(object sender, RoutedEventArgs e) => NavigateTo(_adapter.ChannelsUrl);
 
@@ -446,9 +452,7 @@ public partial class MainWindow : Window
         }
 
         window.Drawer.Bind(_library, _adapter.Info.Id);
-        window.Height = Math.Max(320, ActualHeight - 40);
-        window.Left = Left + ActualWidth - window.Width;
-        window.Top = Top + 20;
+        Controls.ScreenPlacement.PlaceAtRight(this, window);
         window.Show();
         window.Activate();
         Log("drawer open");

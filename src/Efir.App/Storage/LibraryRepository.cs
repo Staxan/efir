@@ -216,6 +216,22 @@ public sealed class LibraryRepository : IDisposable
         return Convert.ToInt64(command.ExecuteScalar());
     }
 
+    /// <summary>Записать новый порядок групп (перетаскивание).</summary>
+    public void ReorderGroups(IEnumerable<long> orderedIds)
+    {
+        using var transaction = _connection.BeginTransaction();
+        var order = 0;
+        foreach (var id in orderedIds)
+        {
+            using var command = _connection.CreateCommand();
+            command.CommandText = "UPDATE channel_groups SET sort_order = $sort WHERE id = $id;";
+            command.Parameters.AddWithValue("$sort", order++);
+            command.Parameters.AddWithValue("$id", id);
+            command.ExecuteNonQuery();
+        }
+        transaction.Commit();
+    }
+
     public void RemoveGroup(long groupId)
     {
         using var command = _connection.CreateCommand();
@@ -246,6 +262,20 @@ public sealed class LibraryRepository : IDisposable
         {
             command.Parameters.AddWithValue("$group", groupId.Value);
         }
+        return ReadAll(command);
+    }
+
+    /// <summary>ВСЕ избранные каналы кинотеатра, независимо от группы.</summary>
+    public List<FavoriteItem> AllChannels(string cinemaId)
+    {
+        using var command = _connection.CreateCommand();
+        command.CommandText = """
+            SELECT id, cinema_id, kind, title, url, poster_url, position_seconds, duration_seconds, added_at, last_seen_at, group_id, pinned, sort_order
+            FROM favorites
+            WHERE cinema_id = $cinema AND kind = 0
+            ORDER BY group_id IS NOT NULL, pinned DESC, sort_order ASC, id ASC;
+            """;
+        command.Parameters.AddWithValue("$cinema", cinemaId);
         return ReadAll(command);
     }
 
