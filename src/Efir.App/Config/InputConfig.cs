@@ -22,7 +22,8 @@ public enum ActionId
     ChannelPrev,
     ExitToChannels,
     PictureInPicture,
-    OpenCinemaMenu
+    OpenCinemaMenu,
+    ResyncAudio
 }
 
 /// <summary>
@@ -63,7 +64,8 @@ public sealed class InputConfig
             new() { Gesture = "Alt+WheelUp", Action = ActionId.SeekForward },
             new() { Gesture = "Alt+WheelDown", Action = ActionId.SeekBackward },
             new() { Gesture = "Ctrl+WheelUp", Action = ActionId.ChannelNext },
-            new() { Gesture = "Ctrl+WheelDown", Action = ActionId.ChannelPrev }
+            new() { Gesture = "Ctrl+WheelDown", Action = ActionId.ChannelPrev },
+            new() { Gesture = "Shift+Middle", Action = ActionId.ResyncAudio }
         }
     };
 
@@ -78,7 +80,23 @@ public sealed class InputConfig
         {
             var json = File.ReadAllText(path);
             var config = JsonSerializer.Deserialize<InputConfig>(json, SerializerOptions);
-            return config is { Bindings.Count: > 0 } ? config : Default();
+            if (config is not { Bindings.Count: > 0 })
+            {
+                return Default();
+            }
+
+            // Старый input.json не знает о новых жестах — докидываем только
+            // отсутствующие привязки, пользовательские не трогаем.
+            foreach (var binding in Default().Bindings)
+            {
+                if (!config.Bindings.Any(b =>
+                        string.Equals(b.Gesture, binding.Gesture, StringComparison.OrdinalIgnoreCase)))
+                {
+                    config.Bindings.Add(binding);
+                }
+            }
+
+            return config;
         }
         catch (JsonException)
         {

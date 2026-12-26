@@ -90,8 +90,23 @@ public partial class MainWindow : Window
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                 "Efir", "WebView2");
 
+            // Критично для синхронности видео и звука.
+            // Chromium (движок WebView2) умеет «троттлить» отрисовку, если считает окно
+            // перекрытым (у нас поверх видео лежит окно шторки) или неактивным: звук
+            // при этом продолжает играть, а кадры перестают рисоваться вовремя —
+            // отсюда рассинхрон. Эти ключи отключают такой троттлинг.
+            var options = new CoreWebView2EnvironmentOptions(
+                additionalBrowserArguments:
+                    "--disable-background-timer-throttling " +
+                    "--disable-backgrounding-occluded-windows " +
+                    "--disable-renderer-backgrounding " +
+                    "--disable-features=CalculateNativeWinOcclusion " +
+                    "--autoplay-policy=no-user-gesture-required");
+
             var environment = await CoreWebView2Environment.CreateAsync(
-                browserExecutableFolder: null, userDataFolder: userDataFolder);
+                browserExecutableFolder: null,
+                userDataFolder: userDataFolder,
+                options: options);
 
             await Web.EnsureCoreWebView2Async(environment);
             _webReady = true;
@@ -114,7 +129,7 @@ public partial class MainWindow : Window
             Web.CoreWebView2.DocumentTitleChanged += (_, _) =>
             {
                 _lastTitle = Web.CoreWebView2.DocumentTitle;
-                Title = $"Efir 1.3.0 — {_adapter.Info.Title} — {_lastTitle}";
+                Title = $"Efir 1.3.1 — {_adapter.Info.Title} — {_lastTitle}";
             };
 
             Web.CoreWebView2.Navigate(_adapter.LoginUrl);
@@ -154,7 +169,7 @@ public partial class MainWindow : Window
         {
             _lastUrl = Web.CoreWebView2.Source;
             _lastTitle = Web.CoreWebView2.DocumentTitle;
-            Title = $"Efir 1.3.0 — {_adapter.Info.Title} — {_lastTitle}";
+            Title = $"Efir 1.3.1 — {_adapter.Info.Title} — {_lastTitle}";
             Log($"nav ok={e.IsSuccess} url={_lastUrl}");
         }
     }
@@ -683,6 +698,9 @@ public partial class MainWindow : Window
                     case ActionId.SeekBackward:
                         _ = SeekAsync(-SeekStepSeconds);
                         break;
+                    case ActionId.ResyncAudio:
+                        _ = ResyncAsync();
+                        break;
                     default:
                         // Эти жесты — не наша логика: отдаём клавишу странице кинотеатра.
                         DispatchKey(action switch
@@ -748,6 +766,25 @@ public partial class MainWindow : Window
         }})();";
         var result = await Web.CoreWebView2.ExecuteScriptAsync(js);
         Log($"seek {seconds}s -> {result}");
+    }
+
+    /// <summary>
+    /// Ручная ресинхронизация звука и видео. Сброс currentTime на то же значение
+    /// заставляет медиа-пайплайн пересчитать опорные метки и подтянуть отставание.
+    /// </summary>
+    private async Task ResyncAsync()
+    {
+        if (!_webReady) return;
+
+        var js = @"(function(){
+            var n = 0;
+            document.querySelectorAll('video,audio').forEach(function(v){
+                try { var t = v.currentTime; v.currentTime = t + 0.001; n++; } catch (e) {}
+            });
+            return n;
+        })();";
+        var result = await Web.CoreWebView2.ExecuteScriptAsync(js);
+        Log($"resync -> {result}");
     }
 
     /// <summary>Отправить клавишу в страницу (для жестов, которые обрабатывает сайт).</summary>
