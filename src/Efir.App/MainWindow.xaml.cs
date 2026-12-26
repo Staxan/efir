@@ -56,7 +56,7 @@ public partial class MainWindow : Window
     private ICinemaAdapter _adapter = CinemaRegistry.All[0];
     private MediaKind _favFilter = MediaKind.Channel;
     private bool _webReady;
-    private readonly Controls.DrawerWindow _drawerWindow;
+    private Controls.DrawerWindow? _drawerWindow;
     private bool _fullscreen;
     private long _lastDoubleClickAt;
     private WindowStateSnapshot? _windowBeforeFullscreen;
@@ -76,12 +76,6 @@ public partial class MainWindow : Window
         _input = InputConfig.Load(_inputPath);
 
         CinemaList.ItemsSource = CinemaRegistry.All.Select(a => a.Info).ToList();
-        _drawerWindow = new Controls.DrawerWindow { Owner = this };
-        _drawerWindow.Drawer.VolumeChanged += (_, v) => SetVolume(v);
-        _drawerWindow.Drawer.MuteToggled += (_, _) => { _muted = !_muted; ApplyMute(); };
-        _drawerWindow.Drawer.ItemOpened += (_, row) => NavigateTo(row.Url);
-        _drawerWindow.CloseRequested += (_, _) => CloseDrawer();
-        _drawerWindow.Drawer.CloseRequested += (_, _) => CloseDrawer();
 
         Loaded += OnLoaded;
         Closed += (_, _) => _library.Dispose();
@@ -120,11 +114,10 @@ public partial class MainWindow : Window
             Web.CoreWebView2.DocumentTitleChanged += (_, _) =>
             {
                 _lastTitle = Web.CoreWebView2.DocumentTitle;
-                Title = $"Efir 1.1.2 — {_adapter.Info.Title} — {_lastTitle}";
+                Title = $"Efir 1.1.3 — {_adapter.Info.Title} — {_lastTitle}";
             };
 
             Web.CoreWebView2.Navigate(_adapter.LoginUrl);
-            _drawerWindow.Drawer.Bind(_library, _adapter.Info.Id);
             UpdateFilterHighlight();
             RefreshFavorites();
         }
@@ -161,7 +154,7 @@ public partial class MainWindow : Window
         {
             _lastUrl = Web.CoreWebView2.Source;
             _lastTitle = Web.CoreWebView2.DocumentTitle;
-            Title = $"Efir 1.1.2 — {_adapter.Info.Title} — {_lastTitle}";
+            Title = $"Efir 1.1.3 — {_adapter.Info.Title} — {_lastTitle}";
             Log($"nav ok={e.IsSuccess} url={_lastUrl}");
         }
     }
@@ -203,7 +196,7 @@ public partial class MainWindow : Window
 
     private void OnMenuClick(object sender, RoutedEventArgs e) => ToggleDrawer();
 
-    private void OnAddFavoriteClick(object sender, RoutedEventArgs e) => AddCurrentToFavorites(_drawerWindow.Drawer.CurrentGroupId);
+    private void OnAddFavoriteClick(object sender, RoutedEventArgs e) => AddCurrentToFavorites(_drawerWindow?.Drawer.CurrentGroupId);
 
     private void OnChannelsClick(object sender, RoutedEventArgs e) => NavigateTo(_adapter.ChannelsUrl);
 
@@ -342,7 +335,7 @@ public partial class MainWindow : Window
         };
         _library.Upsert(item);
         RefreshFavorites();
-        _drawerWindow.Drawer.Reload();
+        _drawerWindow?.Drawer.Reload();
         Log($"favorite added: {item.Kind} {item.Title}");
     }
 
@@ -403,7 +396,7 @@ public partial class MainWindow : Window
     /// </summary>
     private void ToggleDrawer()
     {
-        if (_drawerWindow.IsVisible)
+        if (_drawerWindow is { IsVisible: true })
         {
             CloseDrawer();
         }
@@ -413,20 +406,57 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>
+    /// Ленивое создание окна шторки: если что-то пойдёт не так, приложение
+    /// всё равно запустится, а ошибка уйдёт в лог.
+    /// </summary>
+    private Controls.DrawerWindow? EnsureDrawerWindow()
+    {
+        if (_drawerWindow is not null) return _drawerWindow;
+
+        try
+        {
+            var window = new Controls.DrawerWindow();
+            window.Drawer.VolumeChanged += (_, v) => SetVolume(v);
+            window.Drawer.MuteToggled += (_, _) => { _muted = !_muted; ApplyMute(); };
+            window.Drawer.ItemOpened += (_, row) => NavigateTo(row.Url);
+            window.CloseRequested += (_, _) => CloseDrawer();
+            window.Drawer.CloseRequested += (_, _) => CloseDrawer();
+            _drawerWindow = window;
+        }
+        catch (Exception ex)
+        {
+            Log($"drawer init failed: {ex}");
+            ShowStatus($"Шторка недоступна: {ex.Message}");
+        }
+
+        return _drawerWindow;
+    }
+
     private void OpenDrawer()
     {
-        _drawerWindow.Drawer.Bind(_library, _adapter.Info.Id);
-        _drawerWindow.Height = Math.Max(320, ActualHeight - 40);
-        _drawerWindow.Left = Left + ActualWidth - _drawerWindow.Width;
-        _drawerWindow.Top = Top + 20;
-        _drawerWindow.Show();
-        _drawerWindow.Activate();
+        var window = EnsureDrawerWindow();
+        if (window is null) return;
+
+        // Owner назначаем только перед показом: WPF запрещает ставить Owner
+        // окну, которое ещё ни разу не показывали (исключение в конструкторе).
+        if (window.Owner is null)
+        {
+            window.Owner = this;
+        }
+
+        window.Drawer.Bind(_library, _adapter.Info.Id);
+        window.Height = Math.Max(320, ActualHeight - 40);
+        window.Left = Left + ActualWidth - window.Width;
+        window.Top = Top + 20;
+        window.Show();
+        window.Activate();
         Log("drawer open");
     }
 
     private void CloseDrawer()
     {
-        if (!_drawerWindow.IsVisible) return;
+        if (_drawerWindow is not { IsVisible: true }) return;
         _drawerWindow.Hide();
         Log("drawer close");
     }

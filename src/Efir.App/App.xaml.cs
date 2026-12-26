@@ -13,11 +13,18 @@ public partial class App : Application
         DispatcherUnhandledException += (_, args) =>
         {
             args.Handled = true;
-            MessageBox.Show(
-                $"Непредвиденная ошибка: {args.Exception.Message}",
-                "Efir",
-                MessageBoxButton.OK,
-                MessageBoxImage.Error);
+
+            // Показываем и внешнее, и внутреннее исключение — иначе причину
+            // (например, падение в конструкторе окна) не видно.
+            var inner = args.Exception.InnerException;
+            var text = $"Непредвиденная ошибка: {args.Exception.Message}";
+            if (inner is not null)
+            {
+                text += $"{Environment.NewLine}{Environment.NewLine}Причина: {inner.GetType().Name}: {inner.Message}";
+            }
+            text += $"{Environment.NewLine}{Environment.NewLine}{args.Exception.StackTrace}";
+
+            MessageBox.Show(text, "Efir", MessageBoxButton.OK, MessageBoxImage.Error);
         };
     }
 }
