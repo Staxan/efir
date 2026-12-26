@@ -90,8 +90,16 @@
             </StackPanel>
 
             <!-- Плашки групп -->
-            <ListBox x:Name="GroupList" DockPanel.Dock="Top" Background="Transparent"
-                     BorderThickness="0" MaxHeight="42"
+            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
+                <Button x:Name="AddChannelButton" DockPanel.Dock="Left"
+                        Content="+" Width="30" Height="26" FontSize="16"
+                        Margin="0,0,6,0" VerticalAlignment="Center"
+                        ToolTip="Добавить текущий канал в открытую группу"
+                        Click="OnAddCurrentChannelClick"
+                        Background="{StaticResource Accent}" Foreground="White"
+                        BorderThickness="0"/>
+                <ListBox x:Name="GroupList" Background="Transparent"
+                     BorderThickness="0" Height="32"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                      ScrollViewer.VerticalScrollBarVisibility="Disabled"
                      AllowDrop="True"
@@ -120,6 +128,7 @@
                     </DataTemplate>
                 </ListBox.ItemTemplate>
             </ListBox>
+            </DockPanel>
 
             <!-- Список каналов в выбранной группе -->
             <ListBox x:Name="ChannelList" Background="Transparent" BorderThickness="0"

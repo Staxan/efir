@@ -256,6 +256,15 @@ public partial class Drawer : UserControl
         Reload();
     }
 
+    /// <summary>
+    /// «+» перед группами: добавить текущий (играющий) канал в открытую группу.
+    /// Основной надёжный способ — не зависит от drag&amp;drop.
+    /// </summary>
+    public event EventHandler? AddCurrentChannelRequested;
+
+    private void OnAddCurrentChannelClick(object sender, RoutedEventArgs e) =>
+        AddCurrentChannelRequested?.Invoke(this, EventArgs.Empty);
+
     private void OnAddGroupClick(object sender, RoutedEventArgs e)
     {
         // Ввод названия группы — минимальный диалог вводом в отдельном окне.

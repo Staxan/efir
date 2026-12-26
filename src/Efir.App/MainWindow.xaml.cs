@@ -114,7 +114,7 @@ public partial class MainWindow : Window
             Web.CoreWebView2.DocumentTitleChanged += (_, _) =>
             {
                 _lastTitle = Web.CoreWebView2.DocumentTitle;
-                Title = $"Efir 1.2.0 — {_adapter.Info.Title} — {_lastTitle}";
+                Title = $"Efir 1.3.0 — {_adapter.Info.Title} — {_lastTitle}";
             };
 
             Web.CoreWebView2.Navigate(_adapter.LoginUrl);
@@ -154,7 +154,7 @@ public partial class MainWindow : Window
         {
             _lastUrl = Web.CoreWebView2.Source;
             _lastTitle = Web.CoreWebView2.DocumentTitle;
-            Title = $"Efir 1.2.0 — {_adapter.Info.Title} — {_lastTitle}";
+            Title = $"Efir 1.3.0 — {_adapter.Info.Title} — {_lastTitle}";
             Log($"nav ok={e.IsSuccess} url={_lastUrl}");
         }
     }
@@ -195,6 +195,39 @@ public partial class MainWindow : Window
     private void OnLoginClick(object sender, RoutedEventArgs e) => NavigateTo(_adapter.LoginUrl);
 
     private void OnMenuClick(object sender, RoutedEventArgs e) => ToggleDrawer();
+
+    // --- Правая панель: ресайз и сворачивание ---
+
+    private bool _rightPanelCollapsed;
+    private GridLength _rightWidthBeforeCollapse = new(320);
+
+    private void OnCollapseRightPanelClick(object sender, RoutedEventArgs e) => SetRightPanelCollapsed(true);
+
+    private void OnExpandRightPanelClick(object sender, RoutedEventArgs e) => SetRightPanelCollapsed(false);
+
+    /// <summary>Свернуть/развернуть правую панель (избранное).</summary>
+    private void SetRightPanelCollapsed(bool collapsed)
+    {
+        _rightPanelCollapsed = collapsed;
+
+        if (collapsed)
+        {
+            _rightWidthBeforeCollapse = RightColumn.Width;
+            RightColumn.Width = new GridLength(0);
+            RightPanel.Visibility = Visibility.Collapsed;
+            RightSplitter.Visibility = Visibility.Collapsed;
+            ExpandRightButton.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            RightColumn.Width = _rightWidthBeforeCollapse.Value > 0
+                ? _rightWidthBeforeCollapse
+                : new GridLength(320);
+            RightPanel.Visibility = Visibility.Visible;
+            RightSplitter.Visibility = Visibility.Visible;
+            ExpandRightButton.Visibility = Visibility.Collapsed;
+        }
+    }
 
     private void OnAddFavoriteClick(object sender, RoutedEventArgs e)
     {
@@ -428,6 +461,11 @@ public partial class MainWindow : Window
             window.Drawer.ItemOpened += (_, row) => NavigateTo(row.Url);
             window.CloseRequested += (_, _) => CloseDrawer();
             window.Drawer.CloseRequested += (_, _) => CloseDrawer();
+            window.Drawer.AddCurrentChannelRequested += (_, _) =>
+            {
+                AddCurrentToFavorites(window.Drawer.CurrentGroupId);
+                ShowStatus($"Добавлено в «{window.Drawer.CurrentGroupName}»");
+            };
             _drawerWindow = window;
         }
         catch (Exception ex)
@@ -527,11 +565,36 @@ public partial class MainWindow : Window
     {
         _fullscreen = !_fullscreen;
 
-        // Панели прячем всегда — в полном экране остаётся только плеер.
+        // В полном экране остаётся только плеер: панели и ручка ресайза скрыты.
         LeftPanel.Visibility = _fullscreen ? Visibility.Collapsed : Visibility.Visible;
-        RightPanel.Visibility = _fullscreen ? Visibility.Collapsed : Visibility.Visible;
         LeftColumn.Width = _fullscreen ? new GridLength(0) : new GridLength(230);
-        RightColumn.Width = _fullscreen ? new GridLength(0) : new GridLength(320);
+        RightSplitter.Visibility = _fullscreen || _rightPanelCollapsed
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+
+        if (_fullscreen)
+        {
+            // Ширину панели запоминаем, чтобы вернуть её после выхода.
+            if (RightColumn.Width.Value > 0)
+            {
+                _rightWidthBeforeCollapse = RightColumn.Width;
+            }
+            RightPanel.Visibility = Visibility.Collapsed;
+            RightColumn.Width = new GridLength(0);
+            ExpandRightButton.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            // Возврат к обычному режиму: панель восстанавливается в своё состояние
+            // (свёрнута она была или нет — помним).
+            RightPanel.Visibility = _rightPanelCollapsed ? Visibility.Collapsed : Visibility.Visible;
+            RightColumn.Width = _rightPanelCollapsed
+                ? new GridLength(0)
+                : (_rightWidthBeforeCollapse.Value > 0 ? _rightWidthBeforeCollapse : new GridLength(320));
+            ExpandRightButton.Visibility = _rightPanelCollapsed
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
 
         if (_fullscreen)
         {
@@ -578,13 +641,8 @@ public partial class MainWindow : Window
                 OnPlayPauseClick(this, new RoutedEventArgs());
                 break;
             case ActionId.ToggleFavorites:
-                // Показываем/скрываем только панель избранного, окно остаётся на месте.
-                RightPanel.Visibility = RightPanel.Visibility == Visibility.Visible
-                    ? Visibility.Collapsed
-                    : Visibility.Visible;
-                RightColumn.Width = RightPanel.Visibility == Visibility.Visible
-                    ? new GridLength(320)
-                    : new GridLength(0);
+                // Тот же механизм, что и кнопкой: свернуть/развернуть панель избранного.
+                SetRightPanelCollapsed(!_rightPanelCollapsed);
                 break;
             case ActionId.FavoriteAdd:
                 AddCurrentToFavorites();

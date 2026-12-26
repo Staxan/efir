@@ -102,13 +102,28 @@
 
         </Grid>
 
+        <!-- Ручка ресайза правой панели -->
+        <GridSplitter x:Name="RightSplitter" Grid.Column="2"
+                      Width="4" HorizontalAlignment="Left"
+                      VerticalAlignment="Stretch"
+                      Background="Transparent"
+                      Cursor="SizeWE"
+                      ShowsPreview="False"/>
+
         <!-- Правая колонка: избранное и продолжение просмотра -->
         <Border x:Name="RightPanel" Grid.Column="2" Background="{StaticResource Panel}"
                 BorderBrush="{StaticResource Border}" BorderThickness="1,0,0,0">
             <DockPanel Margin="16">
-                <TextBlock DockPanel.Dock="Top" Text="Избранное" FontSize="18"
-                           FontWeight="SemiBold" Foreground="{StaticResource Text}"
-                           Margin="0,0,0,10"/>
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                    <Button DockPanel.Dock="Right" Content="⟩" Width="26" Height="24"
+                            FontSize="14" Click="OnCollapseRightPanelClick"
+                            ToolTip="Свернуть панель"
+                            Background="Transparent" Foreground="{StaticResource TextDim}"
+                            BorderThickness="0"/>
+                    <TextBlock Text="Избранное" FontSize="18"
+                               FontWeight="SemiBold" Foreground="{StaticResource Text}"
+                               VerticalAlignment="Center"/>
+                </DockPanel>
 
                 <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
                     <Button x:Name="FavChannelsButton" Content="Каналы" Click="OnFavFilterClick"
@@ -142,5 +157,14 @@
                 </ListBox>
             </DockPanel>
         </Border>
+
+        <!-- Язычок раскрытия правой панели (виден, когда она свёрнута) -->
+        <Button x:Name="ExpandRightButton" Grid.Column="2"
+                Content="⟨" Width="22" Height="60"
+                HorizontalAlignment="Left" VerticalAlignment="Center"
+                FontSize="13" Visibility="Collapsed"
+                Click="OnExpandRightPanelClick"
+                Background="{StaticResource Panel}" Foreground="{StaticResource TextDim}"
+                BorderBrush="{StaticResource Border}" BorderThickness="1"/>
     </Grid>
 </Window>
