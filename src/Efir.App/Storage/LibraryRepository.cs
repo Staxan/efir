@@ -41,6 +41,7 @@ public sealed class LibraryRepository : IDisposable
                 group_id INTEGER NULL,
                 pinned INTEGER NOT NULL DEFAULT 0,
                 sort_order INTEGER NOT NULL DEFAULT 0,
+                auto_tracked INTEGER NOT NULL DEFAULT 0,
                 UNIQUE(cinema_id, url)
             );
             CREATE INDEX IF NOT EXISTS ix_favorites_kind ON favorites(kind);
@@ -75,7 +76,8 @@ public sealed class LibraryRepository : IDisposable
                  {
                      ("group_id", "INTEGER NULL"),
                      ("pinned", "INTEGER NOT NULL DEFAULT 0"),
-                     ("sort_order", "INTEGER NOT NULL DEFAULT 0")
+                     ("sort_order", "INTEGER NOT NULL DEFAULT 0"),
+                     ("auto_tracked", "INTEGER NOT NULL DEFAULT 0")
                  })
         {
             if (existing.Contains(name)) continue;
@@ -98,7 +100,8 @@ public sealed class LibraryRepository : IDisposable
                 poster_url = excluded.poster_url,
                 duration_seconds = excluded.duration_seconds,
                 last_seen_at = excluded.last_seen_at,
-                group_id = excluded.group_id;
+                group_id = excluded.group_id,
+                auto_tracked = 0;
             SELECT id FROM favorites WHERE cinema_id = $cinema AND url = $url;
             """;
         command.Parameters.AddWithValue("$cinema", item.CinemaId);
@@ -154,7 +157,7 @@ public sealed class LibraryRepository : IDisposable
         command.CommandText = """
             SELECT id, cinema_id, kind, title, url, poster_url, position_seconds, duration_seconds, added_at, last_seen_at, group_id, pinned, sort_order
             FROM favorites
-            WHERE cinema_id = $cinema AND kind = $kind
+            WHERE cinema_id = $cinema AND kind = $kind AND auto_tracked = 0
             ORDER BY pinned DESC, sort_order ASC, last_seen_at DESC, id DESC;
             """;
         command.Parameters.AddWithValue("$cinema", cinemaId);
@@ -163,13 +166,63 @@ public sealed class LibraryRepository : IDisposable
     }
 
     /// <summary>«Продолжить просмотр»: начатое, но не досмотренное.</summary>
-    public List<FavoriteItem> ContinueWatching(double minProgress = 0.02)
+    public List<FavoriteItem> ContinueWatching(string cinemaId)
     {
         return All()
+            .Where(i => i.CinemaId == cinemaId)
             .Where(i => i.Kind != MediaKind.Channel && i.PositionSeconds > 0)
-            .Where(i => i.DurationSeconds <= 0 || i.PositionSeconds / i.DurationSeconds < 0.95 || i.PositionSeconds < 60)
-            .Where(i => i.DurationSeconds <= 0 || i.PositionSeconds / i.DurationSeconds >= minProgress)
+            // Досмотренным считаем только то, где позиция реально у конца.
+            .Where(i => i.DurationSeconds <= 0 || i.PositionSeconds < i.DurationSeconds - 30)
+            .OrderBy(i => i.Pinned ? 0 : 1)
+            .ThenByDescending(i => i.LastSeenAt)
             .ToList();
+    }
+
+    /// <summary>
+    /// Автоучёт просмотра: пишем позицию по текущей странице.
+    /// Если записи ещё нет — создаём её как «просмотренное» (auto_tracked = 1),
+    /// чтобы она не смешивалась с руками добавленным избранным.
+    /// </summary>
+    public void SaveWatched(string cinemaId, MediaKind kind, string title, string url,
+        double positionSeconds, double durationSeconds)
+    {
+        using (var update = _connection.CreateCommand())
+        {
+            update.CommandText = """
+                UPDATE favorites
+                SET position_seconds = $pos, duration_seconds = $dur, last_seen_at = $seen,
+                    title = CASE WHEN length(title) = 0 THEN $title ELSE title END
+                WHERE cinema_id = $cinema AND url = $url;
+                """;
+            update.Parameters.AddWithValue("$pos", positionSeconds);
+            update.Parameters.AddWithValue("$dur", durationSeconds);
+            update.Parameters.AddWithValue("$seen", DateTimeOffset.Now.ToString("O"));
+            update.Parameters.AddWithValue("$title", title);
+            update.Parameters.AddWithValue("$cinema", cinemaId);
+            update.Parameters.AddWithValue("$url", url);
+            if (update.ExecuteNonQuery() > 0)
+            {
+                return;
+            }
+        }
+
+        var item = new FavoriteItem
+        {
+            CinemaId = cinemaId,
+            Kind = kind,
+            Title = title,
+            Url = url,
+            PositionSeconds = positionSeconds,
+            DurationSeconds = durationSeconds,
+            AddedAt = DateTimeOffset.Now,
+            LastSeenAt = DateTimeOffset.Now
+        };
+        Upsert(item);
+        using var mark = _connection.CreateCommand();
+        mark.CommandText = "UPDATE favorites SET auto_tracked = 1 WHERE cinema_id = $cinema AND url = $url;";
+        mark.Parameters.AddWithValue("$cinema", cinemaId);
+        mark.Parameters.AddWithValue("$url", url);
+        mark.ExecuteNonQuery();
     }
 
     // --- Группы каналов ---
@@ -321,6 +374,21 @@ public sealed class LibraryRepository : IDisposable
         command.CommandText = "DELETE FROM favorites WHERE id = $id;";
         command.Parameters.AddWithValue("$id", id);
         command.ExecuteNonQuery();
+    }
+
+    /// <summary>Найти элемент избранного по адресу страницы.</summary>
+    public FavoriteItem? FindByUrl(string cinemaId, string url)
+    {
+        using var command = _connection.CreateCommand();
+        command.CommandText = """
+            SELECT id, cinema_id, kind, title, url, poster_url, position_seconds, duration_seconds, added_at, last_seen_at, group_id, pinned, sort_order
+            FROM favorites
+            WHERE cinema_id = $cinema AND url = $url
+            LIMIT 1;
+            """;
+        command.Parameters.AddWithValue("$cinema", cinemaId);
+        command.Parameters.AddWithValue("$url", url);
+        return ReadAll(command).FirstOrDefault();
     }
 
     public bool Exists(string cinemaId, string url)

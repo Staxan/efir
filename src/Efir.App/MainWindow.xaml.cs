@@ -119,12 +119,13 @@ public partial class MainWindow : Window
             Web.CoreWebView2.DocumentTitleChanged += (_, _) =>
             {
                 _lastTitle = Web.CoreWebView2.DocumentTitle;
-                Title = $"Efir 1.3.2 — {_adapter.Info.Title} — {_lastTitle}";
+                Title = $"Efir 1.4.0 — {_adapter.Info.Title} — {_lastTitle}";
             };
 
             Web.CoreWebView2.Navigate(_adapter.LoginUrl);
             UpdateFilterHighlight();
             RefreshFavorites();
+            StartPositionTracking();
         }
         catch (Exception ex)
         {
@@ -166,9 +167,10 @@ public partial class MainWindow : Window
         ShowStatus(string.Empty);
         if (_webReady)
         {
+            RestoreFullscreenIfNeeded();
             _lastUrl = Web.CoreWebView2.Source;
             _lastTitle = Web.CoreWebView2.DocumentTitle;
-            Title = $"Efir 1.3.2 — {_adapter.Info.Title} — {_lastTitle}";
+            Title = $"Efir 1.4.0 — {_adapter.Info.Title} — {_lastTitle}";
             Log($"nav ok url={_lastUrl}");
         }
     }
@@ -219,6 +221,9 @@ public partial class MainWindow : Window
 
     private void OnExpandRightPanelClick(object sender, RoutedEventArgs e) => SetRightPanelCollapsed(false);
 
+    /// <summary>Ширина полоски, которая остаётся от свёрнутой панели под язычок разворота.</summary>
+    private const double GutterWidth = 26;
+
     /// <summary>Свернуть/развернуть правую панель (избранное).</summary>
     private void SetRightPanelCollapsed(bool collapsed)
     {
@@ -226,15 +231,21 @@ public partial class MainWindow : Window
 
         if (collapsed)
         {
-            _rightWidthBeforeCollapse = RightColumn.Width;
-            RightColumn.Width = new GridLength(0);
+            if (RightColumn.Width.Value > GutterWidth + 40)
+            {
+                _rightWidthBeforeCollapse = RightColumn.Width;
+            }
+
+            // Колонку нельзя сжимать в 0: в ней живёт язычок разворота, иначе
+            // панель невозможно вернуть — он оказывался нулевой ширины.
+            RightColumn.Width = new GridLength(GutterWidth);
             RightPanel.Visibility = Visibility.Collapsed;
             RightSplitter.Visibility = Visibility.Collapsed;
             ExpandRightButton.Visibility = Visibility.Visible;
         }
         else
         {
-            RightColumn.Width = _rightWidthBeforeCollapse.Value > 0
+            RightColumn.Width = _rightWidthBeforeCollapse.Value > GutterWidth + 40
                 ? _rightWidthBeforeCollapse
                 : new GridLength(320);
             RightPanel.Visibility = Visibility.Visible;
@@ -472,7 +483,15 @@ public partial class MainWindow : Window
             var window = new Controls.DrawerWindow();
             window.Drawer.VolumeChanged += (_, v) => SetVolume(v);
             window.Drawer.MuteToggled += (_, _) => { _muted = !_muted; ApplyMute(); };
-            window.Drawer.ItemOpened += (_, row) => NavigateTo(row.Url);
+            window.Drawer.ItemOpened += (_, row) =>
+            {
+                NavigateTo(row.Url);
+
+                // Возвращаем активацию главному окну: иначе канал стартует,
+                // пока активно окно шторки, и полный экран/фокус теряются.
+                Activate();
+                RestoreFullscreenIfNeeded();
+            };
             window.CloseRequested += (_, _) => CloseDrawer();
             window.Drawer.CloseRequested += (_, _) => CloseDrawer();
             window.Drawer.AddCurrentChannelRequested += (_, _) =>
@@ -603,8 +622,10 @@ public partial class MainWindow : Window
             // (свёрнута она была или нет — помним).
             RightPanel.Visibility = _rightPanelCollapsed ? Visibility.Collapsed : Visibility.Visible;
             RightColumn.Width = _rightPanelCollapsed
-                ? new GridLength(0)
-                : (_rightWidthBeforeCollapse.Value > 0 ? _rightWidthBeforeCollapse : new GridLength(320));
+                ? new GridLength(GutterWidth)
+                : (_rightWidthBeforeCollapse.Value > GutterWidth + 40
+                    ? _rightWidthBeforeCollapse
+                    : new GridLength(320));
             ExpandRightButton.Visibility = _rightPanelCollapsed
                 ? Visibility.Visible
                 : Visibility.Collapsed;
@@ -634,6 +655,92 @@ public partial class MainWindow : Window
             Height = snapshot.Height;
             _windowBeforeFullscreen = null;
         }
+    }
+
+
+    // --- Учёт просмотра для «Недосмотрено» ---
+
+    private System.Windows.Threading.DispatcherTimer? _positionTimer;
+
+    /// <summary>
+    /// Раз в 5 секунд спрашиваем у страницы позицию текущего видео и пишем её
+    /// в локальную базу. Так любой просмотренный фильм/сериал сам появляется
+    /// в «Недосмотрено» — без ручного добавления.
+    /// </summary>
+    private void StartPositionTracking()
+    {
+        _positionTimer = new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(5)
+        };
+        _positionTimer.Tick += async (_, _) => await TrackPositionAsync();
+        _positionTimer.Start();
+    }
+
+    private async Task TrackPositionAsync()
+    {
+        if (!_webReady) return;
+
+        try
+        {
+            var raw = await Web.CoreWebView2.ExecuteScriptAsync(
+                "(function(){ var v = document.querySelector('video'); " +
+                "if (!v || !v.duration || !isFinite(v.duration)) return ''; " +
+                "return JSON.stringify([v.currentTime || 0, v.duration]); })()");
+
+            // ExecuteScriptAsync возвращает JSON-строку, поэтому строку ответа
+            // разворачиваем, а потом разбираем массив из двух чисел.
+            var json = raw?.Trim().Trim('"').Replace("\\\"", "\"") ?? "";
+            if (string.IsNullOrEmpty(json) || !json.StartsWith("[")) return;
+
+            var parts = json.Trim('[', ']').Split(',');
+            if (parts.Length < 2) return;
+
+            var position = double.Parse(parts[0], System.Globalization.CultureInfo.InvariantCulture);
+            var duration = double.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture);
+            if (position < 5 || duration < 60) return;
+
+            var url = Web.CoreWebView2.Source;
+            if (string.IsNullOrEmpty(url)) return;
+
+            // Каналы (прямой эфир) в «Недосмотрено» не пишем.
+            if (url.Contains("/tv", StringComparison.OrdinalIgnoreCase) ||
+                url.Contains("channel", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            var title = Web.CoreWebView2.DocumentTitle;
+            var kind = url.Contains("serial", StringComparison.OrdinalIgnoreCase) ||
+                       url.Contains("series", StringComparison.OrdinalIgnoreCase)
+                ? MediaKind.Series
+                : MediaKind.Movie;
+
+            _library.SaveWatched(_adapter.Info.Id, kind, title, url, position, duration);
+
+            if (_drawerWindow is { IsVisible: true })
+            {
+                _drawerWindow.Drawer.Reload();
+            }
+        }
+        catch
+        {
+            // Учёт просмотра не должен ломать воспроизведение.
+        }
+    }
+
+    /// <summary>
+    /// После перехода из шторки окно иногда выходило из полного экрана.
+    /// Если полный экран был включён — возвращаем его.
+    /// </summary>
+    private void RestoreFullscreenIfNeeded()
+    {
+        if (!_fullscreen) return;
+        if (WindowState == WindowState.Maximized && WindowStyle == WindowStyle.None) return;
+
+        WindowStyle = WindowStyle.None;
+        WindowState = WindowState.Maximized;
+        Log("fullscreen re-applied");
     }
 
     /// <summary>Параметры окна до входа в полный экран.</summary>

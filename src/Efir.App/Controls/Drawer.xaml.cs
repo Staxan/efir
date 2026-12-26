@@ -66,7 +66,7 @@ public partial class Drawer : UserControl
         }));
         GroupList.ItemsSource = allGroups;
 
-        var continueItems = _library.ContinueWatching();
+        var continueItems = _library.ContinueWatching(_cinemaId);
         ContinueList.ItemsSource = continueItems.Select(i => new FavoriteRow
         {
             Id = i.Id,
