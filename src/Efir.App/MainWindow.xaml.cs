@@ -90,23 +90,13 @@ public partial class MainWindow : Window
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                 "Efir", "WebView2");
 
-            // Критично для синхронности видео и звука.
-            // Chromium (движок WebView2) умеет «троттлить» отрисовку, если считает окно
-            // перекрытым (у нас поверх видео лежит окно шторки) или неактивным: звук
-            // при этом продолжает играть, а кадры перестают рисоваться вовремя —
-            // отсюда рассинхрон. Эти ключи отключают такой троттлинг.
-            var options = new CoreWebView2EnvironmentOptions(
-                additionalBrowserArguments:
-                    "--disable-background-timer-throttling " +
-                    "--disable-backgrounding-occluded-windows " +
-                    "--disable-renderer-backgrounding " +
-                    "--disable-features=CalculateNativeWinOcclusion " +
-                    "--autoplay-policy=no-user-gesture-required");
-
+            // ВАЖНО: не передаём additionalBrowserArguments. В 1.3.1 я добавил туда
+            // набор ключей Chromium (--disable-features=..., --autoplay-policy=...),
+            // и WebView2 перестал грузить сайты: «ресурс не подключён». Безопаснее
+            // оставить окружение полностью стандартным.
             var environment = await CoreWebView2Environment.CreateAsync(
                 browserExecutableFolder: null,
-                userDataFolder: userDataFolder,
-                options: options);
+                userDataFolder: userDataFolder);
 
             await Web.EnsureCoreWebView2Async(environment);
             _webReady = true;
@@ -129,7 +119,7 @@ public partial class MainWindow : Window
             Web.CoreWebView2.DocumentTitleChanged += (_, _) =>
             {
                 _lastTitle = Web.CoreWebView2.DocumentTitle;
-                Title = $"Efir 1.3.1 — {_adapter.Info.Title} — {_lastTitle}";
+                Title = $"Efir 1.3.2 — {_adapter.Info.Title} — {_lastTitle}";
             };
 
             Web.CoreWebView2.Navigate(_adapter.LoginUrl);
@@ -164,13 +154,22 @@ public partial class MainWindow : Window
 
     private void OnWebNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
     {
+        // Если сайт не загрузился — показываем причину прямо в окне и в логе,
+        // иначе пользователь видит только «страница не открывается».
+        if (!e.IsSuccess)
+        {
+            ShowStatus($"Сайт не загрузился: {e.WebErrorStatus}");
+            Log($"nav failed: {e.WebErrorStatus} url={_lastUrl}");
+            return;
+        }
+
         ShowStatus(string.Empty);
         if (_webReady)
         {
             _lastUrl = Web.CoreWebView2.Source;
             _lastTitle = Web.CoreWebView2.DocumentTitle;
-            Title = $"Efir 1.3.1 — {_adapter.Info.Title} — {_lastTitle}";
-            Log($"nav ok={e.IsSuccess} url={_lastUrl}");
+            Title = $"Efir 1.3.2 — {_adapter.Info.Title} — {_lastTitle}";
+            Log($"nav ok url={_lastUrl}");
         }
     }
 

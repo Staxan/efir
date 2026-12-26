@@ -1,6 +1,6 @@
 {
   "name": "efir",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "description": "Efir — персональный Windows-клиент для Okko и Kion: свой UI, свои избранные, настраиваемое управление мышью. Воспроизведение — штатным плеером кинотеатра в WebView2.",
   "private": true,
   "scripts": {
